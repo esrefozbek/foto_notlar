@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
@@ -23,6 +25,7 @@ class VoicePlayerWidget extends StatefulWidget {
 
 class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
   late AudioPlayer _audioPlayer;
+  final List<StreamSubscription<dynamic>> _subscriptions = [];
   PlayerState _playerState = PlayerState.stopped;
   Duration _duration = Duration.zero;
   Duration _position = Duration.zero;
@@ -43,30 +46,32 @@ class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
       _duration = Duration(seconds: widget.durationSeconds!);
     }
 
-    _audioPlayer.onPlayerStateChanged.listen((state) {
-      if (mounted) setState(() => _playerState = state);
-    });
-
-    _audioPlayer.onDurationChanged.listen((newDuration) {
-      if (mounted) setState(() => _duration = newDuration);
-    });
-
-    _audioPlayer.onPositionChanged.listen((newPosition) {
-      if (mounted) setState(() => _position = newPosition);
-    });
-
-    _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) {
-        setState(() {
-          _position = Duration.zero;
-          _playerState = PlayerState.stopped;
-        });
-      }
-    });
+    _subscriptions.addAll([
+      _audioPlayer.onPlayerStateChanged.listen((state) {
+        if (mounted) setState(() => _playerState = state);
+      }),
+      _audioPlayer.onDurationChanged.listen((newDuration) {
+        if (mounted) setState(() => _duration = newDuration);
+      }),
+      _audioPlayer.onPositionChanged.listen((newPosition) {
+        if (mounted) setState(() => _position = newPosition);
+      }),
+      _audioPlayer.onPlayerComplete.listen((_) {
+        if (mounted) {
+          setState(() {
+            _position = Duration.zero;
+            _playerState = PlayerState.stopped;
+          });
+        }
+      }),
+    ]);
   }
 
   @override
   void dispose() {
+    for (final sub in _subscriptions) {
+      sub.cancel();
+    }
     _audioPlayer.dispose();
     super.dispose();
   }
@@ -112,10 +117,7 @@ class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
             child: Container(
               width: 44,
               height: 44,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-              ),
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
               child: Icon(
                 isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                 color: Colors.white,
@@ -140,31 +142,44 @@ class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
                         const SizedBox(width: 4),
                         const Text(
                           'Ses Kaydı',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ],
                     ),
                     Text(
                       '${_formatDuration(_position)} / ${_formatDuration(_duration)}',
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey.shade700,
+                      ),
                     ),
                   ],
                 ),
                 SliderTheme(
                   data: SliderTheme.of(context).copyWith(
                     trackHeight: 3,
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 6,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 12,
+                    ),
                     activeTrackColor: color,
                     thumbColor: color,
                     inactiveTrackColor: color.withValues(alpha: 0.2),
                   ),
                   child: Slider(
                     value: _duration.inMilliseconds > 0
-                        ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
+                        ? (_position.inMilliseconds / _duration.inMilliseconds)
+                              .clamp(0.0, 1.0)
                         : 0.0,
                     onChanged: (val) {
-                      final newPos = Duration(milliseconds: (val * _duration.inMilliseconds).round());
+                      final newPos = Duration(
+                        milliseconds: (val * _duration.inMilliseconds).round(),
+                      );
                       _audioPlayer.seek(newPos);
                     },
                   ),
@@ -177,7 +192,11 @@ class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
           if (widget.onDelete != null) ...[
             const SizedBox(width: 6),
             IconButton(
-              icon: const Icon(Icons.delete_outline, size: 20, color: Colors.redAccent),
+              icon: const Icon(
+                Icons.delete_outline,
+                size: 20,
+                color: Colors.redAccent,
+              ),
               tooltip: 'Ses Kaydını Sil',
               onPressed: () async {
                 await _audioPlayer.stop();

@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:math';
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:local_auth/local_auth.dart';
@@ -6,13 +8,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class SecurityService {
   static const String _pinHashKey = 'user_pin_hash';
+  static const String _pinSaltKey = 'user_pin_salt';
   static const String _biometricsKey = 'biometrics_enabled';
   static const String _securitySetupCompletedKey = 'security_setup_completed';
 
   static final LocalAuthentication _auth = LocalAuthentication();
 
-  static String _hashPin(String pin) {
-    final bytes = utf8.encode(pin);
+  static String _generateSalt() {
+    final random = Random.secure();
+    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+    return base64Encode(bytes);
+  }
+
+  static String _hashPin(String pin, [String? salt]) {
+    final input = (salt != null && salt.isNotEmpty) ? '$salt:$pin' : pin;
+    final bytes = utf8.encode(input);
     return sha256.convert(bytes).toString();
   }
 
@@ -29,25 +39,38 @@ class SecurityService {
     return hash != null && hash.isNotEmpty;
   }
 
-  /// Yeni PIN kaydet
+  /// Yeni PIN kaydet (rastgele tuz ile hash'lenir)
   static Future<void> setPin(String pin) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_pinHashKey, _hashPin(pin));
+    final salt = _generateSalt();
+    await prefs.setString(_pinSaltKey, salt);
+    await prefs.setString(_pinHashKey, _hashPin(pin, salt));
     await prefs.setBool(_securitySetupCompletedKey, true);
   }
 
-  /// Girilen PIN'i doğrula
+  /// Girilen PIN'i doğrula (eski tuzsuz hash varsa otomatik yükseltir)
   static Future<bool> verifyPin(String pin) async {
     final prefs = await SharedPreferences.getInstance();
     final storedHash = prefs.getString(_pinHashKey);
     if (storedHash == null) return false;
-    return storedHash == _hashPin(pin);
+    final salt = prefs.getString(_pinSaltKey);
+    if (salt != null && salt.isNotEmpty) {
+      return storedHash == _hashPin(pin, salt);
+    }
+    final legacyValid = storedHash == _hashPin(pin);
+    if (legacyValid) {
+      final newSalt = _generateSalt();
+      await prefs.setString(_pinSaltKey, newSalt);
+      await prefs.setString(_pinHashKey, _hashPin(pin, newSalt));
+    }
+    return legacyValid;
   }
 
   /// Kilidi sıfırla / kapat
   static Future<void> removePin() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_pinHashKey);
+    await prefs.remove(_pinSaltKey);
     await prefs.remove(_biometricsKey);
     await prefs.setBool(_securitySetupCompletedKey, false);
   }

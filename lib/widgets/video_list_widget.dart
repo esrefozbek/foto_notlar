@@ -1,11 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
+
 import '../models/note.dart';
+import 'rename_item_dialog.dart';
 
 class VideoListWidget extends StatelessWidget {
   final List<VideoItem> videos;
@@ -21,30 +24,16 @@ class VideoListWidget extends StatelessWidget {
     this.onTransfer,
   });
 
-  void _showRenameDialog(BuildContext context, int index) {
-    final ctrl = TextEditingController(text: videos[index].name);
-    showDialog(
+  Future<void> _showRenameDialog(BuildContext context, int index) async {
+    final newName = await showRenameItemDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Video Adını Değiştir'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Video Adı'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
-          ElevatedButton(
-            onPressed: () {
-              final v = ctrl.text.trim();
-              if (v.isNotEmpty) onRename(index, v);
-              Navigator.pop(ctx);
-            },
-            child: const Text('Kaydet'),
-          ),
-        ],
-      ),
+      title: 'Video Adını Değiştir',
+      labelText: 'Video Adı',
+      initialValue: videos[index].name,
     );
+    if (newName != null) {
+      onRename(index, newName);
+    }
   }
 
   void _openVideoPlayer(BuildContext context, VideoItem video) {
@@ -54,11 +43,18 @@ class VideoListWidget extends StatelessWidget {
     );
   }
 
-  Future<void> _openInSystemPlayer(BuildContext context, VideoItem video) async {
+  Future<void> _openInSystemPlayer(
+    BuildContext context,
+    VideoItem video,
+  ) async {
     try {
       if (kIsWeb) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Web ortamında sistem oynatıcısı desteklenmez, dahili oynatıcıyı kullanın.')),
+          const SnackBar(
+            content: Text(
+              'Web ortamında sistem oynatıcısı desteklenmez, dahili oynatıcıyı kullanın.',
+            ),
+          ),
         );
         return;
       }
@@ -78,9 +74,8 @@ class VideoListWidget extends StatelessWidget {
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Video açılırken hata: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Video açılırken hata: $e')));
       }
     }
   }
@@ -99,14 +94,20 @@ class VideoListWidget extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(children: [
-          const Icon(Icons.videocam_rounded, size: 20, color: Colors.red),
-          const SizedBox(width: 6),
-          Text(
-            'Videolar (${videos.length})',
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.red),
-          ),
-        ]),
+        Row(
+          children: [
+            const Icon(Icons.videocam_rounded, size: 20, color: Colors.red),
+            const SizedBox(width: 6),
+            Text(
+              'Videolar (${videos.length})',
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: Colors.red,
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
         ListView.separated(
           shrinkWrap: true,
@@ -122,105 +123,177 @@ class VideoListWidget extends StatelessWidget {
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: Colors.red.withValues(alpha: 0.2)),
               ),
-              child: Row(children: [
-                // Oynat butonu
-                InkWell(
-                  onTap: () => _openVideoPlayer(context, video),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: Colors.red.shade700,
-                      borderRadius: BorderRadius.circular(12),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.red.withValues(alpha: 0.3),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: const Icon(Icons.play_arrow_rounded, color: Colors.white, size: 30),
-                  ),
-                ),
-                const SizedBox(width: 12),
-
-                // Bilgiler
-                Expanded(
-                  child: InkWell(
+              child: Row(
+                children: [
+                  // Oynat butonu
+                  InkWell(
                     onTap: () => _openVideoPlayer(context, video),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          video.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                        const SizedBox(height: 3),
-                        Row(children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: Colors.red.withValues(alpha: 0.15),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: const Text('MP4 / VİDEO', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.red)),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: Colors.red.shade700,
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.red.withValues(alpha: 0.3),
+                            blurRadius: 6,
+                            offset: const Offset(0, 2),
                           ),
-                          if (video.sizeBytes > 0) ...[
-                            const SizedBox(width: 6),
-                            Text(_formatSize(video.sizeBytes), style: TextStyle(fontSize: 11, color: Colors.grey.shade600)),
-                          ],
-                        ]),
-                      ],
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: 30,
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 12),
 
-                // Menü
-                PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert, size: 20, color: Colors.grey),
-                  onSelected: (val) {
-                    if (val == 'play') {
-                      _openVideoPlayer(context, video);
-                    } else if (val == 'open_system') {
-                      _openInSystemPlayer(context, video);
-                    } else if (val == 'rename') {
-                      _showRenameDialog(context, index);
-                    } else if (val == 'transfer') {
-                      onTransfer?.call(index);
-                    } else if (val == 'delete') {
-                      onDelete(index);
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(
-                      value: 'play',
-                      child: Row(children: [Icon(Icons.play_arrow_rounded, size: 18, color: Colors.red), SizedBox(width: 8), Text('Uygulamada Oynat')]),
-                    ),
-                    if (!kIsWeb)
-                      const PopupMenuItem(
-                        value: 'open_system',
-                        child: Row(children: [Icon(Icons.open_in_new_rounded, size: 18), SizedBox(width: 8), Text('Cihaz Oynatıcısında Aç')]),
+                  // Bilgiler
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => _openVideoPlayer(context, video),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            video.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.red.withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'MP4 / VİDEO',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.red,
+                                  ),
+                                ),
+                              ),
+                              if (video.sizeBytes > 0) ...[
+                                const SizedBox(width: 6),
+                                Text(
+                                  _formatSize(video.sizeBytes),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Colors.grey.shade600,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
                       ),
-                    const PopupMenuItem(
-                      value: 'rename',
-                      child: Row(children: [Icon(Icons.edit_outlined, size: 18), SizedBox(width: 8), Text('Yeniden Adlandır')]),
                     ),
-                    if (onTransfer != null)
+                  ),
+
+                  // Menü
+                  PopupMenuButton<String>(
+                    icon: const Icon(
+                      Icons.more_vert,
+                      size: 20,
+                      color: Colors.grey,
+                    ),
+                    onSelected: (val) {
+                      if (val == 'play') {
+                        _openVideoPlayer(context, video);
+                      } else if (val == 'open_system') {
+                        _openInSystemPlayer(context, video);
+                      } else if (val == 'rename') {
+                        _showRenameDialog(context, index);
+                      } else if (val == 'transfer') {
+                        onTransfer?.call(index);
+                      } else if (val == 'delete') {
+                        onDelete(index);
+                      }
+                    },
+                    itemBuilder: (_) => [
                       const PopupMenuItem(
-                        value: 'transfer',
-                        child: Row(children: [Icon(Icons.drive_file_move_outlined, size: 18), SizedBox(width: 8), Text('Başka Nota Kopyala / Taşı')]),
+                        value: 'play',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.play_arrow_rounded,
+                              size: 18,
+                              color: Colors.red,
+                            ),
+                            SizedBox(width: 8),
+                            Text('Uygulamada Oynat'),
+                          ],
+                        ),
                       ),
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(children: [Icon(Icons.delete_outline, size: 18, color: Colors.redAccent), SizedBox(width: 8), Text('Sil', style: TextStyle(color: Colors.redAccent))]),
-                    ),
-                  ],
-                ),
-              ]),
+                      if (!kIsWeb)
+                        const PopupMenuItem(
+                          value: 'open_system',
+                          child: Row(
+                            children: [
+                              Icon(Icons.open_in_new_rounded, size: 18),
+                              SizedBox(width: 8),
+                              Text('Cihaz Oynatıcısında Aç'),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuItem(
+                        value: 'rename',
+                        child: Row(
+                          children: [
+                            Icon(Icons.edit_outlined, size: 18),
+                            SizedBox(width: 8),
+                            Text('Yeniden Adlandır'),
+                          ],
+                        ),
+                      ),
+                      if (onTransfer != null)
+                        const PopupMenuItem(
+                          value: 'transfer',
+                          child: Row(
+                            children: [
+                              Icon(Icons.drive_file_move_outlined, size: 18),
+                              SizedBox(width: 8),
+                              Text('Başka Nota Kopyala / Taşı'),
+                            ],
+                          ),
+                        ),
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.delete_outline,
+                              size: 18,
+                              color: Colors.redAccent,
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'Sil',
+                              style: TextStyle(color: Colors.redAccent),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             );
           },
         ),
@@ -260,9 +333,14 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
         _controller = VideoPlayerController.networkUrl(uri);
       } else {
         final tempDir = await getTemporaryDirectory();
-        final cleanName = widget.video.name.replaceAll(RegExp(r'[\\/:"*?<>|]'), '_');
+        final cleanName = widget.video.name.replaceAll(
+          RegExp(r'[\\/:"*?<>|]'),
+          '_',
+        );
         final ext = cleanName.contains('.') ? '' : '.mp4';
-        final file = File('${tempDir.path}/play_${widget.video.id}_$cleanName$ext');
+        final file = File(
+          '${tempDir.path}/play_${widget.video.id}_$cleanName$ext',
+        );
         if (!await file.exists() || await file.length() != bytes.length) {
           await file.writeAsBytes(bytes);
         }
@@ -312,10 +390,15 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final hasController = _controller != null && _controller!.value.isInitialized;
+    final hasController =
+        _controller != null && _controller!.value.isInitialized;
     final isPlaying = hasController && _controller!.value.isPlaying;
-    final position = hasController ? _controller!.value.position : Duration.zero;
-    final duration = hasController ? _controller!.value.duration : Duration.zero;
+    final position = hasController
+        ? _controller!.value.position
+        : Duration.zero;
+    final duration = hasController
+        ? _controller!.value.duration
+        : Duration.zero;
 
     return Dialog(
       backgroundColor: Colors.black,
@@ -329,28 +412,42 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             color: Colors.black87,
-            child: Row(children: [
-              const Icon(Icons.videocam_rounded, color: Colors.redAccent, size: 20),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  widget.video.name,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.videocam_rounded,
+                  color: Colors.redAccent,
+                  size: 20,
                 ),
-              ),
-              if (!kIsWeb && _cachedFilePath != null)
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.video.name,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (!kIsWeb && _cachedFilePath != null)
+                  IconButton(
+                    icon: const Icon(
+                      Icons.open_in_new_rounded,
+                      color: Colors.white70,
+                      size: 20,
+                    ),
+                    tooltip: 'Cihaz Oynatıcısında Aç',
+                    onPressed: _openExternal,
+                  ),
                 IconButton(
-                  icon: const Icon(Icons.open_in_new_rounded, color: Colors.white70, size: 20),
-                  tooltip: 'Cihaz Oynatıcısında Aç',
-                  onPressed: _openExternal,
+                  icon: const Icon(Icons.close, color: Colors.white),
+                  onPressed: () => Navigator.pop(context),
                 ),
-              IconButton(
-                icon: const Icon(Icons.close, color: Colors.white),
-                onPressed: () => Navigator.pop(context),
-              ),
-            ]),
+              ],
+            ),
           ),
 
           // Video Alanı
@@ -363,7 +460,10 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                   children: [
                     CircularProgressIndicator(color: Colors.redAccent),
                     SizedBox(height: 12),
-                    Text('Video yükleniyor...', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    Text(
+                      'Video yükleniyor...',
+                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
                   ],
                 ),
               ),
@@ -374,9 +474,17 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.error_outline_rounded, size: 48, color: Colors.redAccent),
+                  const Icon(
+                    Icons.error_outline_rounded,
+                    size: 48,
+                    color: Colors.redAccent,
+                  ),
                   const SizedBox(height: 12),
-                  Text(_errorMsg!, style: const TextStyle(color: Colors.white70), textAlign: TextAlign.center),
+                  Text(
+                    _errorMsg!,
+                    style: const TextStyle(color: Colors.white70),
+                    textAlign: TextAlign.center,
+                  ),
                   const SizedBox(height: 16),
                   if (!kIsWeb && _cachedFilePath != null)
                     ElevatedButton.icon(
@@ -393,7 +501,9 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                 maxHeight: MediaQuery.of(context).size.height * 0.55,
               ),
               child: AspectRatio(
-                aspectRatio: _controller!.value.aspectRatio > 0 ? _controller!.value.aspectRatio : 16 / 9,
+                aspectRatio: _controller!.value.aspectRatio > 0
+                    ? _controller!.value.aspectRatio
+                    : 16 / 9,
                 child: Stack(
                   alignment: Alignment.center,
                   children: [
@@ -415,8 +525,15 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                             duration: const Duration(milliseconds: 200),
                             child: Container(
                               padding: const EdgeInsets.all(14),
-                              decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
-                              child: const Icon(Icons.play_arrow_rounded, size: 48, color: Colors.white),
+                              decoration: const BoxDecoration(
+                                color: Colors.black54,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 48,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),
@@ -438,18 +555,26 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                   SliderTheme(
                     data: SliderTheme.of(context).copyWith(
                       trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      thumbShape: const RoundSliderThumbShape(
+                        enabledThumbRadius: 6,
+                      ),
                       activeTrackColor: Colors.redAccent,
                       thumbColor: Colors.redAccent,
                       inactiveTrackColor: Colors.white24,
                     ),
                     child: Slider(
                       value: duration.inMilliseconds > 0
-                          ? position.inMilliseconds.clamp(0, duration.inMilliseconds).toDouble()
+                          ? position.inMilliseconds
+                                .clamp(0, duration.inMilliseconds)
+                                .toDouble()
                           : 0.0,
-                      max: duration.inMilliseconds > 0 ? duration.inMilliseconds.toDouble() : 1.0,
+                      max: duration.inMilliseconds > 0
+                          ? duration.inMilliseconds.toDouble()
+                          : 1.0,
                       onChanged: (val) {
-                        _controller!.seekTo(Duration(milliseconds: val.toInt()));
+                        _controller!.seekTo(
+                          Duration(milliseconds: val.toInt()),
+                        );
                       },
                     ),
                   ),
@@ -460,7 +585,9 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                       // Oynat / Duraklat
                       IconButton(
                         icon: Icon(
-                          isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                          isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
                           color: Colors.white,
                           size: 28,
                         ),
@@ -475,7 +602,11 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
 
                       // Yeniden Başlat
                       IconButton(
-                        icon: const Icon(Icons.replay_rounded, color: Colors.white70, size: 22),
+                        icon: const Icon(
+                          Icons.replay_rounded,
+                          color: Colors.white70,
+                          size: 22,
+                        ),
                         tooltip: 'Başa Sar',
                         onPressed: () {
                           _controller!.seekTo(Duration.zero);
@@ -486,7 +617,9 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                       // Ses Aç / Kapa
                       IconButton(
                         icon: Icon(
-                          _isMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+                          _isMuted
+                              ? Icons.volume_off_rounded
+                              : Icons.volume_up_rounded,
                           color: Colors.white70,
                           size: 22,
                         ),
@@ -503,7 +636,11 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                       // Süre: 00:15 / 01:23
                       Text(
                         '${_formatDuration(position)} / ${_formatDuration(duration)}',
-                        style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(width: 8),
                     ],

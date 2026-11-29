@@ -1,0 +1,21 @@
+{
+  "backup_version": 1,
+  "exportedAt": "2026-11-21T21:30:00.000Z",
+  "noteCount": 1,
+  "notes": [
+    {
+      "id": "the_root_folder",
+      "title": "",
+      "children": [
+        {
+          "id": "the_favorites_folder",
+          "title": "Favorites",
+          "children": [],
+          "tags": [
+            "show-on-map"
+          ]
+        }
+      ]
+    }
+  ]
+}

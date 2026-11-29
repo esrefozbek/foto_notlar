@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
+
 import '../models/note.dart';
+import 'rename_item_dialog.dart';
 
 class AudioListWidget extends StatefulWidget {
   final List<AudioItem> audios;
@@ -25,6 +29,7 @@ class AudioListWidget extends StatefulWidget {
 
 class _AudioListWidgetState extends State<AudioListWidget> {
   late AudioPlayer _audioPlayer;
+  final List<StreamSubscription<dynamic>> _subscriptions = [];
   String? _currentlyPlayingId;
   PlayerState _playerState = PlayerState.stopped;
   Duration _duration = Duration.zero;
@@ -35,39 +40,43 @@ class _AudioListWidgetState extends State<AudioListWidget> {
     super.initState();
     _audioPlayer = AudioPlayer();
 
-    _audioPlayer.onPlayerStateChanged.listen((state) {
-      if (mounted) setState(() => _playerState = state);
-    });
-
-    _audioPlayer.onDurationChanged.listen((d) {
-      if (mounted) setState(() => _duration = d);
-    });
-
-    _audioPlayer.onPositionChanged.listen((p) {
-      if (mounted) setState(() => _position = p);
-    });
-
-    _audioPlayer.onPlayerComplete.listen((_) {
-      if (mounted) {
-        setState(() {
-          _playerState = PlayerState.stopped;
-          _position = Duration.zero;
-          _currentlyPlayingId = null;
-        });
-      }
-    });
+    _subscriptions.addAll([
+      _audioPlayer.onPlayerStateChanged.listen((state) {
+        if (mounted) setState(() => _playerState = state);
+      }),
+      _audioPlayer.onDurationChanged.listen((d) {
+        if (mounted) setState(() => _duration = d);
+      }),
+      _audioPlayer.onPositionChanged.listen((p) {
+        if (mounted) setState(() => _position = p);
+      }),
+      _audioPlayer.onPlayerComplete.listen((_) {
+        if (mounted) {
+          setState(() {
+            _playerState = PlayerState.stopped;
+            _position = Duration.zero;
+            _currentlyPlayingId = null;
+          });
+        }
+      }),
+    ]);
   }
 
   @override
   void dispose() {
+    for (final sub in _subscriptions) {
+      sub.cancel();
+    }
     _audioPlayer.dispose();
     super.dispose();
   }
 
   Future<void> _playPause(AudioItem audio) async {
-    if (_currentlyPlayingId == audio.id && _playerState == PlayerState.playing) {
+    if (_currentlyPlayingId == audio.id &&
+        _playerState == PlayerState.playing) {
       await _audioPlayer.pause();
-    } else if (_currentlyPlayingId == audio.id && _playerState == PlayerState.paused) {
+    } else if (_currentlyPlayingId == audio.id &&
+        _playerState == PlayerState.paused) {
       await _audioPlayer.resume();
     } else {
       await _audioPlayer.stop();
@@ -83,9 +92,8 @@ class _AudioListWidgetState extends State<AudioListWidget> {
         await _audioPlayer.play(BytesSource(bytes));
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Ses çalınamadı: $e')),
-          );
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('Ses çalınamadı: $e')));
         }
       }
     }
@@ -97,32 +105,16 @@ class _AudioListWidgetState extends State<AudioListWidget> {
     return '$m:$s';
   }
 
-  void _showRenameDialog(int index, AudioItem audio) {
-    final controller = TextEditingController(text: audio.name);
-    showDialog(
+  Future<void> _showRenameDialog(int index, AudioItem audio) async {
+    final newName = await showRenameItemDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Yeniden Adlandır'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Ses Adı'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
-          ElevatedButton(
-            onPressed: () {
-              final newName = controller.text.trim();
-              if (newName.isNotEmpty) {
-                widget.onRename(index, newName);
-              }
-              Navigator.pop(ctx);
-            },
-            child: const Text('Kaydet'),
-          ),
-        ],
-      ),
+      title: 'Yeniden Adlandır',
+      labelText: 'Ses Adı',
+      initialValue: audio.name,
     );
+    if (newName != null && mounted) {
+      widget.onRename(index, newName);
+    }
   }
 
   @override
@@ -140,7 +132,11 @@ class _AudioListWidgetState extends State<AudioListWidget> {
             const SizedBox(width: 6),
             Text(
               'Ses Kayıtları & Müzikler (${widget.audios.length})',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
             ),
           ],
         ),
@@ -163,10 +159,14 @@ class _AudioListWidgetState extends State<AudioListWidget> {
             return Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: isCurrent ? color.withValues(alpha: 0.1) : Colors.black.withValues(alpha: 0.03),
+                color: isCurrent
+                    ? color.withValues(alpha: 0.1)
+                    : Colors.black.withValues(alpha: 0.03),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
-                  color: isCurrent ? color.withValues(alpha: 0.4) : Colors.grey.withValues(alpha: 0.2),
+                  color: isCurrent
+                      ? color.withValues(alpha: 0.4)
+                      : Colors.grey.withValues(alpha: 0.2),
                 ),
               ),
               child: Column(
@@ -186,7 +186,9 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
-                            isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                            isPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
                             color: Colors.white,
                             size: 24,
                           ),
@@ -202,7 +204,9 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                             Row(
                               children: [
                                 Icon(
-                                  audio.isExternalFile ? Icons.music_note_rounded : Icons.mic_rounded,
+                                  audio.isExternalFile
+                                      ? Icons.music_note_rounded
+                                      : Icons.mic_rounded,
                                   size: 14,
                                   color: color,
                                 ),
@@ -212,7 +216,10 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                                     audio.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -222,9 +229,18 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                               isCurrent
                                   ? '${_formatDuration(displayPosition)} / ${_formatDuration(displayDuration)}'
                                   : (audio.durationSeconds > 0
-                                      ? _formatDuration(Duration(seconds: audio.durationSeconds))
-                                      : (audio.isExternalFile ? 'Ses Dosyası' : 'Ses Kaydı')),
-                              style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                        ? _formatDuration(
+                                            Duration(
+                                              seconds: audio.durationSeconds,
+                                            ),
+                                          )
+                                        : (audio.isExternalFile
+                                              ? 'Ses Dosyası'
+                                              : 'Ses Kaydı')),
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Colors.grey.shade600,
+                              ),
                             ),
                           ],
                         ),
@@ -232,7 +248,11 @@ class _AudioListWidgetState extends State<AudioListWidget> {
 
                       // Menü (⋮)
                       PopupMenuButton<String>(
-                        icon: const Icon(Icons.more_vert, size: 20, color: Colors.grey),
+                        icon: const Icon(
+                          Icons.more_vert,
+                          size: 20,
+                          color: Colors.grey,
+                        ),
                         onSelected: (val) async {
                           if (val == 'rename') {
                             _showRenameDialog(index, audio);
@@ -259,7 +279,10 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                               value: 'transfer',
                               child: Row(
                                 children: [
-                                  Icon(Icons.drive_file_move_outlined, size: 18),
+                                  Icon(
+                                    Icons.drive_file_move_outlined,
+                                    size: 18,
+                                  ),
                                   SizedBox(width: 8),
                                   Text('Başka Nota Kopyala / Taşı'),
                                 ],
@@ -269,9 +292,16 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                             value: 'delete',
                             child: Row(
                               children: [
-                                Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                                Icon(
+                                  Icons.delete_outline,
+                                  size: 18,
+                                  color: Colors.redAccent,
+                                ),
                                 SizedBox(width: 8),
-                                Text('Sil', style: TextStyle(color: Colors.redAccent)),
+                                Text(
+                                  'Sil',
+                                  style: TextStyle(color: Colors.redAccent),
+                                ),
                               ],
                             ),
                           ),
@@ -285,18 +315,27 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                     SliderTheme(
                       data: SliderTheme.of(context).copyWith(
                         trackHeight: 2,
-                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 5,
+                        ),
+                        overlayShape: const RoundSliderOverlayShape(
+                          overlayRadius: 10,
+                        ),
                         activeTrackColor: color,
                         thumbColor: color,
                         inactiveTrackColor: color.withValues(alpha: 0.2),
                       ),
                       child: Slider(
                         value: _duration.inMilliseconds > 0
-                            ? (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
+                            ? (_position.inMilliseconds /
+                                      _duration.inMilliseconds)
+                                  .clamp(0.0, 1.0)
                             : 0.0,
                         onChanged: (val) {
-                          final newPos = Duration(milliseconds: (val * _duration.inMilliseconds).round());
+                          final newPos = Duration(
+                            milliseconds: (val * _duration.inMilliseconds)
+                                .round(),
+                          );
                           _audioPlayer.seek(newPos);
                         },
                       ),
