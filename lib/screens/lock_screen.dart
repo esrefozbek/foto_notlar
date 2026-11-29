@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../services/security_service.dart';
 
 enum LockScreenMode { setup, unlock, changePin }
@@ -24,7 +25,8 @@ class _LockScreenState extends State<LockScreen> {
   String _firstEnteredPin = ''; // Kurulum veya PIN değiştirirken ilk girilen
 
   int _setupStep = 0; // 0: Yeni PIN gir, 1: Onayla
-  int _changeStep = 0; // 0: Mevcut PIN'i doğrula, 1: Yeni PIN gir, 2: Yeni PIN'i onayla
+  int _changeStep =
+      0; // 0: Mevcut PIN'i doğrula, 1: Yeni PIN gir, 2: Yeni PIN'i onayla
 
   String _errorMessage = '';
   bool _isBiometricsAvailable = false;
@@ -144,7 +146,9 @@ class _LockScreenState extends State<LockScreen> {
           await SecurityService.setPin(pin);
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('PIN kodunuz başarıyla güncellendi.')),
+              const SnackBar(
+                content: Text('PIN kodunuz başarıyla güncellendi.'),
+              ),
             );
             Navigator.pop(context, true);
           }
@@ -192,7 +196,10 @@ class _LockScreenState extends State<LockScreen> {
                 _unlockSuccess();
               }
             },
-            child: const Text('Evet, Aç', style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Evet, Aç',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -228,7 +235,9 @@ class _LockScreenState extends State<LockScreen> {
           : 'Doğrulamak için belirlediğiniz PIN kodunu tekrar girin';
     } else {
       if (_changeStep == 0) return 'Lütfen önce mevcut PIN kodunuzu girin';
-      if (_changeStep == 1) return 'Kullanmak istediğiniz yeni 4 haneli PIN kodunu girin';
+      if (_changeStep == 1) {
+        return 'Kullanmak istediğiniz yeni 4 haneli PIN kodunu girin';
+      }
       return 'Yeni belirlediğiniz PIN kodunu tekrar girin';
     }
   }
@@ -252,7 +261,10 @@ class _LockScreenState extends State<LockScreen> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 400),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 16.0),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 24.0,
+                vertical: 16.0,
+              ),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -303,9 +315,14 @@ class _LockScreenState extends State<LockScreen> {
                         height: isFilled ? 18 : 14,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: isFilled ? Colors.deepPurple : Colors.grey.shade300,
+                          color: isFilled
+                              ? Colors.deepPurple
+                              : Colors.grey.shade300,
                           border: isFilled
-                              ? Border.all(color: Colors.deepPurple.shade300, width: 2)
+                              ? Border.all(
+                                  color: Colors.deepPurple.shade300,
+                                  width: 2,
+                                )
                               : null,
                         ),
                       );
@@ -352,9 +369,12 @@ class _LockScreenState extends State<LockScreen> {
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 for (var col = 1; col <= 3; col++)
-                  _buildKeypadButton((row * 3 + col).toString(), onTap: () {
-                    _onNumberTap(row * 3 + col);
-                  }),
+                  _buildKeypadButton(
+                    (row * 3 + col).toString(),
+                    onTap: () {
+                      _onNumberTap(row * 3 + col);
+                    },
+                  ),
               ],
             ),
           ),
@@ -364,7 +384,9 @@ class _LockScreenState extends State<LockScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
               // Parmak İzi Butonu (Biyometrik varsa göster)
-              _isBiometricsAvailable && _isBiometricsEnabled && widget.mode == LockScreenMode.unlock
+              _isBiometricsAvailable &&
+                      _isBiometricsEnabled &&
+                      widget.mode == LockScreenMode.unlock
                   ? _buildIconButton(
                       Icons.fingerprint,
                       color: Colors.deepPurple,

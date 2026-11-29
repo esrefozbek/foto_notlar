@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../services/ai_service.dart';
 import '../services/note_storage.dart';
 
@@ -55,7 +56,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   }
 
   Future<void> _updateOfflineModel() async {
-    setState(() => _statusMessage = 'Çevrimdışı model sözlüğü güncelleniyor...');
+    setState(
+      () => _statusMessage = 'Çevrimdışı model sözlüğü güncelleniyor...',
+    );
     final success = await AiService.updateOfflineModel();
     if (mounted) {
       setState(() {
@@ -104,13 +107,21 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
         children: [
           Icon(Icons.auto_awesome, color: Colors.deepPurple, size: 24),
           SizedBox(width: 10),
-          Text('Yapay Zeka (AI) Motoru', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          Text(
+            'Yapay Zeka (AI) Motoru',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
         ],
       ),
       content: SizedBox(
         width: 380,
         child: _isLoading
-            ? const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: CircularProgressIndicator(),
+                ),
+              )
             : SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -125,7 +136,11 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                     // ── 1. Google Gemini Flash API Anahtarı ──
                     const Text(
                       '1. Çevrimiçi Gemini Flash (Önerilen & Ücretsiz)',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.deepPurple),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.deepPurple,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     TextField(
@@ -136,11 +151,16 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                         isDense: true,
                         prefixIcon: const Icon(Icons.key_rounded, size: 20),
                         suffixIcon: IconButton(
-                          icon: const Icon(Icons.save_rounded, color: Colors.deepPurple),
+                          icon: const Icon(
+                            Icons.save_rounded,
+                            color: Colors.deepPurple,
+                          ),
                           tooltip: 'Kaydet',
                           onPressed: _saveKey,
                         ),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 4),
@@ -154,7 +174,11 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                     // ── 2. Çevrimdışı Model Güncelleme ──
                     const Text(
                       '2. Çevrimdışı Yerel Yapay Zeka',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     const Text(
@@ -164,9 +188,13 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
                       icon: const Icon(Icons.cloud_download_outlined, size: 18),
-                      label: const Text('Çevrimdışı AI Modelini / Sözlüğü Güncelle'),
+                      label: const Text(
+                        'Çevrimdışı AI Modelini / Sözlüğü Güncelle',
+                      ),
                       style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                       onPressed: _updateOfflineModel,
                     ),
@@ -176,7 +204,11 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                     // ── 3. Toplu İndeksleme Butonu ──
                     const Text(
                       '3. Mevcut Notları Tara',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.black87),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black87,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     const Text(
@@ -186,22 +218,32 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                     const SizedBox(height: 8),
                     if (_isIndexing) ...[
                       LinearProgressIndicator(
-                        value: _totalToIndex > 0 ? _indexedCount / _totalToIndex : null,
+                        value: _totalToIndex > 0
+                            ? _indexedCount / _totalToIndex
+                            : null,
                         color: Colors.deepPurple,
                       ),
                       const SizedBox(height: 6),
                       Text(
                         'İşleniyor: $_indexedCount / $_totalToIndex',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.deepPurple),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.deepPurple,
+                        ),
                       ),
                     ] else
                       ElevatedButton.icon(
                         icon: const Icon(Icons.auto_awesome, size: 18),
-                        label: const Text('Tüm Notları Yapay Zeka ile İndeksle'),
+                        label: const Text(
+                          'Tüm Notları Yapay Zeka ile İndeksle',
+                        ),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.deepPurple,
                           foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                         onPressed: _indexAllNotes,
                       ),
@@ -216,7 +258,11 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                         ),
                         child: Text(
                           _statusMessage,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.deepPurple),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.deepPurple,
+                          ),
                         ),
                       ),
                     ],

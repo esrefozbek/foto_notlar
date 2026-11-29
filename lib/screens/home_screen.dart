@@ -1,9 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
@@ -86,8 +85,9 @@ class _HomeScreenState extends State<HomeScreen> {
   void _sortNotes(List<Note> notes) {
     notes.sort((a, b) {
       if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
-      if (a.orderIndex != b.orderIndex)
+      if (a.orderIndex != b.orderIndex) {
         return a.orderIndex.compareTo(b.orderIndex);
+      }
       return b.updatedAt.compareTo(a.updatedAt);
     });
   }
@@ -310,10 +310,11 @@ class _HomeScreenState extends State<HomeScreen> {
         colorValue: 0xFFE1BEE7,
       );
       await _insertQuickNote(newNote);
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Hızlı sesli not oluşturuldu!')),
         );
+      }
     }
   }
 
@@ -377,16 +378,18 @@ class _HomeScreenState extends State<HomeScreen> {
           colorValue: 0xFFFFF9C4,
         );
         await _insertQuickNote(newNote);
-        if (mounted)
+        if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Fotoğraflı hızlı not oluşturuldu!')),
           );
+        }
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Fotoğraf eklenirken hata: $e')));
+      }
     }
   }
 
@@ -486,15 +489,17 @@ class _HomeScreenState extends State<HomeScreen> {
           colorValue: 0xFFFFCDD2,
         );
         await _insertQuickNote(newNote);
-        if (mounted)
+        if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Video notu oluşturuldu!')),
           );
+        }
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Video eklenirken hata: $e')));
+      }
     }
   }
 
@@ -538,15 +543,17 @@ class _HomeScreenState extends State<HomeScreen> {
           colorValue: 0xFFE0F2F1,
         );
         await _insertQuickNote(newNote);
-        if (mounted)
+        if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Belge notu oluşturuldu!')),
           );
+        }
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Belge eklenirken hata: $e')));
+      }
     }
   }
 

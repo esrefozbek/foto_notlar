@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/date_symbol_data_local.dart';
+
 import 'screens/home_screen.dart';
 import 'screens/lock_screen.dart';
 import 'services/alarm_service.dart';

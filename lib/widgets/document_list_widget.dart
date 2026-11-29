@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+
 import '../models/note.dart';
 import '../services/document_service.dart';
 
@@ -72,7 +73,11 @@ class DocumentListWidget extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               'Ekli Belgeler & Dosyalar (${documents.length})',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: color),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
             ),
           ],
         ),
@@ -98,7 +103,10 @@ class DocumentListWidget extends StatelessWidget {
               },
               borderRadius: BorderRadius.circular(14),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: extColor.withValues(alpha: 0.06),
                   borderRadius: BorderRadius.circular(14),
@@ -127,26 +135,39 @@ class DocumentListWidget extends StatelessWidget {
                             doc.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
                           ),
                           const SizedBox(height: 2),
                           Row(
                             children: [
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
                                 decoration: BoxDecoration(
                                   color: extColor.withValues(alpha: 0.15),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
                                   doc.extension.toUpperCase(),
-                                  style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: extColor),
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold,
+                                    color: extColor,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Text(
                                 doc.formattedSize,
-                                style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.grey.shade600,
+                                ),
                               ),
                             ],
                           ),
@@ -156,7 +177,11 @@ class DocumentListWidget extends StatelessWidget {
 
                     // Menü (⋮)
                     PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_vert, size: 20, color: Colors.grey),
+                      icon: const Icon(
+                        Icons.more_vert,
+                        size: 20,
+                        color: Colors.grey,
+                      ),
                       onSelected: (val) async {
                         if (val == 'open') {
                           final err = await DocumentService.openDocument(doc);
@@ -197,9 +222,16 @@ class DocumentListWidget extends StatelessWidget {
                           value: 'delete',
                           child: Row(
                             children: [
-                              Icon(Icons.delete_outline, size: 18, color: Colors.redAccent),
+                              Icon(
+                                Icons.delete_outline,
+                                size: 18,
+                                color: Colors.redAccent,
+                              ),
                               SizedBox(width: 8),
-                              Text('Sil', style: TextStyle(color: Colors.redAccent)),
+                              Text(
+                                'Sil',
+                                style: TextStyle(color: Colors.redAccent),
+                              ),
                             ],
                           ),
                         ),

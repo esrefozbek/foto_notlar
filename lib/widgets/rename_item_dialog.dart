@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Shows a dialog to rename a media item and returns the trimmed new name, or null if canceled.
 Future<String?> showRenameItemDialog({

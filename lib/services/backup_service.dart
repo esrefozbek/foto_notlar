@@ -1,8 +1,10 @@
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/note.dart';
 import 'note_storage.dart';
 
@@ -82,10 +84,7 @@ class BackupService {
       );
     } catch (e) {
       debugPrint('Export hatası: $e');
-      return BackupResult(
-        success: false,
-        message: 'Dışa aktarma hatası: $e',
-      );
+      return BackupResult(success: false, message: 'Dışa aktarma hatası: $e');
     }
   }
 
@@ -104,10 +103,7 @@ class BackupService {
       );
 
       if (files.isEmpty) {
-        return const BackupResult(
-          success: false,
-          message: 'Dosya seçilmedi.',
-        );
+        return const BackupResult(success: false, message: 'Dosya seçilmedi.');
       }
 
       final fileBytes = await files.first.readAsBytes();
@@ -174,15 +170,13 @@ class BackupService {
 
       return BackupResult(
         success: true,
-        message: '${importedNotes.length} not içe aktarıldı, toplam ${merged.length} not.',
+        message:
+            '${importedNotes.length} not içe aktarıldı, toplam ${merged.length} not.',
         noteCount: importedNotes.length,
       );
     } catch (e) {
       debugPrint('Import hatası: $e');
-      return BackupResult(
-        success: false,
-        message: 'İçe aktarma hatası: $e',
-      );
+      return BackupResult(success: false, message: 'İçe aktarma hatası: $e');
     }
   }
 

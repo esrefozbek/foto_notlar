@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
@@ -90,8 +90,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     if (_documents.length != _originalDocRefs.length) return true;
     for (int i = 0; i < _documents.length; i++) {
       final orig = _originalDocRefs[i];
-      if (_documents[i].id != orig.id || _documents[i].name != orig.name)
+      if (_documents[i].id != orig.id || _documents[i].name != orig.name) {
         return true;
+      }
     }
     return false;
   }
@@ -201,10 +202,12 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final changes = <String>[];
     final now = DateTime.now();
 
-    if (_titleController.text.trim() != _originalTitle)
+    if (_titleController.text.trim() != _originalTitle) {
       changes.add('Başlık değiştirildi');
-    if (_contentController.text.trim() != _originalContent)
+    }
+    if (_contentController.text.trim() != _originalContent) {
       changes.add('İçerik güncellendi');
+    }
     if (_selectedColor != _originalColor) changes.add('Renk değiştirildi');
     if (_selectedFont != _originalFont) changes.add('Font değiştirildi');
 
@@ -1774,8 +1777,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                             selectedColor: _selectedColor,
                           ),
                         );
-                        if (picked != null)
+                        if (picked != null) {
                           setState(() => _selectedColor = picked);
+                        }
                       },
                       borderRadius: BorderRadius.circular(10),
                       child: Container(

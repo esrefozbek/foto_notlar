@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
@@ -23,7 +24,8 @@ class VoiceRecorderDialog extends StatefulWidget {
   State<VoiceRecorderDialog> createState() => _VoiceRecorderDialogState();
 }
 
-class _VoiceRecorderDialogState extends State<VoiceRecorderDialog> with SingleTickerProviderStateMixin {
+class _VoiceRecorderDialogState extends State<VoiceRecorderDialog>
+    with SingleTickerProviderStateMixin {
   final AudioRecorder _recorder = AudioRecorder();
   bool _isRecording = false;
   int _seconds = 0;
@@ -65,7 +67,8 @@ class _VoiceRecorderDialogState extends State<VoiceRecorderDialog> with SingleTi
       String path = '';
       if (!kIsWeb) {
         final tempDir = await getTemporaryDirectory();
-        path = '${tempDir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+        path =
+            '${tempDir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
       }
 
       await _recorder.start(
@@ -158,14 +161,18 @@ class _VoiceRecorderDialogState extends State<VoiceRecorderDialog> with SingleTi
             AnimatedBuilder(
               animation: _animController,
               builder: (context, child) {
-                final scale = _isRecording ? (1.0 + (_animController.value * 0.15)) : 1.0;
+                final scale = _isRecording
+                    ? (1.0 + (_animController.value * 0.15))
+                    : 1.0;
                 return Transform.scale(
                   scale: scale,
                   child: Container(
                     width: 80,
                     height: 80,
                     decoration: BoxDecoration(
-                      color: _isRecording ? Colors.redAccent : Colors.grey.shade300,
+                      color: _isRecording
+                          ? Colors.redAccent
+                          : Colors.grey.shade300,
                       shape: BoxShape.circle,
                       boxShadow: _isRecording
                           ? [
@@ -177,11 +184,7 @@ class _VoiceRecorderDialogState extends State<VoiceRecorderDialog> with SingleTi
                             ]
                           : null,
                     ),
-                    child: const Icon(
-                      Icons.mic,
-                      color: Colors.white,
-                      size: 42,
-                    ),
+                    child: const Icon(Icons.mic, color: Colors.white, size: 42),
                   ),
                 );
               },
@@ -206,7 +209,10 @@ class _VoiceRecorderDialogState extends State<VoiceRecorderDialog> with SingleTi
                 TextButton.icon(
                   onPressed: _cancelRecording,
                   icon: const Icon(Icons.close, color: Colors.grey),
-                  label: const Text('Vazgeç', style: TextStyle(color: Colors.grey)),
+                  label: const Text(
+                    'Vazgeç',
+                    style: TextStyle(color: Colors.grey),
+                  ),
                 ),
                 if (_isRecording)
                   ElevatedButton.icon(
@@ -216,7 +222,10 @@ class _VoiceRecorderDialogState extends State<VoiceRecorderDialog> with SingleTi
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 12,
+                      ),
                     ),
                     onPressed: _stopAndSave,
                     icon: const Icon(Icons.check),
