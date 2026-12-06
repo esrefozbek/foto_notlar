@@ -17,7 +17,7 @@ class SecurityService {
   static String _generateSalt() {
     final random = Random.secure();
     final bytes = List<int>.generate(16, (_) => random.nextInt(256));
-    return base64Encode(bytes);
+    return bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
   }
 
   static String _hashPin(String pin, [String? salt]) {

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:cross_file/cross_file.dart';
 import 'package:flutter/foundation.dart';
@@ -8,11 +7,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 class VoiceRecordingResult {
-  final String audioBase64;
+  final String? filePath;
+  final Uint8List? bytes;
   final int durationSeconds;
 
   VoiceRecordingResult({
-    required this.audioBase64,
+    this.filePath,
+    this.bytes,
     required this.durationSeconds,
   });
 }
@@ -102,15 +103,14 @@ class _VoiceRecorderDialogState extends State<VoiceRecorderDialog>
     try {
       final path = await _recorder.stop();
       if (path != null) {
-        final xFile = XFile(path);
-        final bytes = await xFile.readAsBytes();
-        final base64String = base64Encode(bytes);
+        final bytes = kIsWeb ? await XFile(path).readAsBytes() : null;
 
         if (mounted) {
           Navigator.pop(
             context,
             VoiceRecordingResult(
-              audioBase64: base64String,
+              filePath: kIsWeb ? null : path,
+              bytes: bytes,
               durationSeconds: _seconds > 0 ? _seconds : 1,
             ),
           );

@@ -4,11 +4,13 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'screens/home_screen.dart';
 import 'screens/lock_screen.dart';
 import 'services/alarm_service.dart';
+import 'services/note_storage.dart';
 import 'services/security_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('tr_TR', null);
+  await NoteStorage.initialize();
   await AlarmService.initialize();
   runApp(const PhotoNotesApp());
 }

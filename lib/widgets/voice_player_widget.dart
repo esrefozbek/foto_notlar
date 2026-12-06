@@ -1,19 +1,20 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/notes/data/datasources/local/note_file_storage.dart';
+
 class VoicePlayerWidget extends StatefulWidget {
-  final String audioBase64;
+  final String audioFilePath;
   final int? durationSeconds;
   final VoidCallback? onDelete;
   final Color? accentColor;
 
   const VoicePlayerWidget({
     super.key,
-    required this.audioBase64,
+    required this.audioFilePath,
     this.durationSeconds,
     this.onDelete,
     this.accentColor,
@@ -29,18 +30,11 @@ class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
   PlayerState _playerState = PlayerState.stopped;
   Duration _duration = Duration.zero;
   Duration _position = Duration.zero;
-  Uint8List? _audioBytes;
 
   @override
   void initState() {
     super.initState();
     _audioPlayer = AudioPlayer();
-
-    try {
-      _audioBytes = base64Decode(widget.audioBase64);
-    } catch (_) {
-      _audioBytes = null;
-    }
 
     if (widget.durationSeconds != null && widget.durationSeconds! > 0) {
       _duration = Duration(seconds: widget.durationSeconds!);
@@ -77,15 +71,17 @@ class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
   }
 
   Future<void> _togglePlay() async {
-    if (_audioBytes == null) return;
-
     if (_playerState == PlayerState.playing) {
       await _audioPlayer.pause();
     } else {
       if (_playerState == PlayerState.paused) {
         await _audioPlayer.resume();
+      } else if (kIsWeb) {
+        await _audioPlayer.play(
+          BytesSource(await NoteFileStorage.readBytes(widget.audioFilePath)),
+        );
       } else {
-        await _audioPlayer.play(BytesSource(_audioBytes!));
+        await _audioPlayer.play(DeviceFileSource(widget.audioFilePath));
       }
     }
   }

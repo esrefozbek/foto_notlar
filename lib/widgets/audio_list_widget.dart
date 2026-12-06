@@ -1,9 +1,10 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
 import 'rename_item_dialog.dart';
 
@@ -81,7 +82,6 @@ class _AudioListWidgetState extends State<AudioListWidget> {
     } else {
       await _audioPlayer.stop();
       try {
-        final bytes = base64Decode(audio.base64Data);
         setState(() {
           _currentlyPlayingId = audio.id;
           _position = Duration.zero;
@@ -89,7 +89,15 @@ class _AudioListWidgetState extends State<AudioListWidget> {
             _duration = Duration(seconds: audio.durationSeconds);
           }
         });
-        await _audioPlayer.play(BytesSource(bytes));
+        if (kIsWeb) {
+          await _audioPlayer.play(
+            BytesSource(await NoteFileStorage.readBytes(audio.filePath)),
+          );
+        } else if (audio.filePath.isNotEmpty) {
+          await _audioPlayer.play(DeviceFileSource(audio.filePath));
+        } else {
+          throw StateError('Ses dosyasının yerel yolu bulunamadı.');
+        }
       } catch (e) {
         if (mounted) {
           ScaffoldMessenger.of(context)

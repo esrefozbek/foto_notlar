@@ -1,0 +1,229 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../../domain/entities/note.dart';
+import 'indexed_db_file_store_stub.dart'
+    if (dart.library.js_interop) 'indexed_db_file_store_web.dart'
+    as indexed_db;
+
+const _webFilePrefix = 'indexeddb://';
+
+class NoteFileStorage {
+  @visibleForTesting
+  static Future<Directory> Function()? documentsDirectoryOverride;
+
+  static Future<String> saveNoteText(String noteId, String content) async {
+    final bytes = Uint8List.fromList(utf8.encode(content));
+    if (kIsWeb) {
+      final key = _webPath('text', noteId, 'txt');
+      await indexed_db.writeBytes(key, bytes);
+      return key;
+    }
+
+    final directory = await _directory('text');
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}${_safeId(noteId)}.txt',
+    );
+    if (await file.exists() && await file.readAsString() == content) {
+      return file.path;
+    }
+    await _writeAtomically(file, bytes);
+    return file.path;
+  }
+
+  static Future<String> saveAttachment(
+    String category,
+    String extension,
+    String assetId,
+    List<int> bytes,
+  ) async {
+    final normalizedExtension = _extension(extension, '');
+    if (kIsWeb) {
+      final key = _webPath(category, assetId, normalizedExtension);
+      await indexed_db.writeBytes(key, Uint8List.fromList(bytes));
+      return key;
+    }
+
+    final directory = await _directory(category);
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}'
+      '${_safeId(assetId)}'
+      '${normalizedExtension.isEmpty ? '' : '.$normalizedExtension'}',
+    );
+    if (await file.exists()) return file.path;
+    await _writeAtomically(file, bytes);
+    return file.path;
+  }
+
+  static Future<String> importFile(
+    String category,
+    String extension,
+    String assetId, {
+    String? sourcePath,
+    List<int>? bytes,
+  }) async {
+    if (kIsWeb || sourcePath == null || sourcePath.isEmpty) {
+      if (bytes == null) {
+        throw ArgumentError(
+          'Media bytes are required when no file path exists.',
+        );
+      }
+      return saveAttachment(category, extension, assetId, bytes);
+    }
+
+    final source = File(sourcePath);
+    if (!await source.exists()) {
+      throw FileSystemException(
+        'Selected media file does not exist.',
+        sourcePath,
+      );
+    }
+    final normalizedExtension = _extension(extension, '');
+    final directory = await _directory(category);
+    final target = File(
+      '${directory.path}${Platform.pathSeparator}'
+      '${_safeId(assetId)}'
+      '${normalizedExtension.isEmpty ? '' : '.$normalizedExtension'}',
+    );
+    if (await target.exists()) return target.path;
+
+    final temporary = File('${target.path}.tmp');
+    final sink = temporary.openWrite();
+    await sink.addStream(source.openRead());
+    await sink.flush();
+    await sink.close();
+    await _replaceAtomically(temporary, target);
+    return target.path;
+  }
+
+  static Future<Uint8List> readBytes(String path) async {
+    if (path.startsWith(_webFilePrefix)) {
+      return indexed_db.readBytes(path);
+    }
+    return File(path).readAsBytes();
+  }
+
+  static Future<String> readText(String path) async =>
+      utf8.decode(await readBytes(path));
+
+  static Future<void> persistNoteContent(Note note) async {
+    note.contentFilePath = note.content.isEmpty
+        ? ''
+        : await saveNoteText(note.id, note.content);
+  }
+
+  static Set<String> pathsForNotes(Iterable<Note> notes) {
+    return {
+      for (final note in notes) ...[
+        if (note.contentFilePath.isNotEmpty) note.contentFilePath,
+        ...note.imagesFilePaths,
+        ...note.audios.map((item) => item.filePath),
+        ...note.documents.map((item) => item.filePath),
+        ...note.videos.map((item) => item.filePath),
+      ],
+    }..remove('');
+  }
+
+  static Future<void> deleteUnreferenced(
+    Set<String> previousPaths,
+    Set<String> currentPaths,
+  ) async {
+    final unreferencedPaths = previousPaths.difference(currentPaths);
+    if (kIsWeb) {
+      await indexed_db.deleteKeys(
+        unreferencedPaths.where((path) => path.startsWith(_webFilePrefix)),
+      );
+      return;
+    }
+
+    final documents = await _documentsDirectory();
+    final managedRoots = ['text', 'media', 'pdf', 'documents']
+        .map(
+          (folder) =>
+              '${documents.path}${Platform.pathSeparator}$folder'
+              '${Platform.pathSeparator}',
+        )
+        .toList();
+    for (final path in unreferencedPaths) {
+      if (managedRoots.any(path.startsWith)) {
+        final file = File(path);
+        if (await file.exists()) await file.delete();
+      }
+    }
+  }
+
+  static Future<String> createObjectUrl(String path) async {
+    if (!kIsWeb || !path.startsWith(_webFilePrefix)) {
+      throw ArgumentError.value(
+        path,
+        'path',
+        'Expected a Web media reference.',
+      );
+    }
+    return indexed_db.createObjectUrl(path);
+  }
+
+  static void releaseObjectUrl(String url) {
+    if (kIsWeb) indexed_db.revokeObjectUrl(url);
+  }
+
+  static Future<bool> openFile(String path) async {
+    if (!kIsWeb || !path.startsWith(_webFilePrefix)) return false;
+    return indexed_db.openFile(path);
+  }
+
+  static Future<Directory> _directory(String folder) async {
+    final documents = await _documentsDirectory();
+    final parts = folder.split('/');
+    var directory = documents;
+    for (final part in parts) {
+      directory = Directory('${directory.path}${Platform.pathSeparator}$part');
+    }
+    await directory.create(recursive: true);
+    return directory;
+  }
+
+  static Future<Directory> _documentsDirectory() =>
+      documentsDirectoryOverride?.call() ?? getApplicationDocumentsDirectory();
+
+  static Future<void> _writeAtomically(File file, List<int> bytes) async {
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsBytes(bytes, flush: true);
+    await _replaceAtomically(temporary, file);
+  }
+
+  static Future<void> _replaceAtomically(File temporary, File target) async {
+    final backup = File('${target.path}.bak');
+    if (await backup.exists()) await backup.delete();
+    if (await target.exists()) await target.rename(backup.path);
+    try {
+      await temporary.rename(target.path);
+      if (await backup.exists()) await backup.delete();
+    } catch (_) {
+      if (await backup.exists() && !await target.exists()) {
+        await backup.rename(target.path);
+      }
+      rethrow;
+    }
+  }
+
+  static String _webPath(String category, String id, String extension) {
+    final safeExtension = extension.isEmpty ? '' : '.$extension';
+    return '$_webFilePrefix$category/${_safeId(id)}$safeExtension';
+  }
+
+  static String _safeId(String value) =>
+      sha256.convert(utf8.encode(value)).toString();
+
+  static String _extension(String extension, String fallback) {
+    final sanitized = extension.toLowerCase().replaceAll(
+      RegExp(r'[^a-z0-9]'),
+      '',
+    );
+    return sanitized.isEmpty ? fallback : sanitized;
+  }
+}

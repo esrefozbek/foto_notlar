@@ -1,17 +1,38 @@
-# foto_notlar
+# Foto Notlar
 
-A new Flutter project.
+Foto Notlar, medya eklenebilen kişisel notları yöneten bir Flutter uygulamasıdır.
 
-## Getting Started
+## Mimari
 
-This project is a starting point for a Flutter application.
+Notlar özelliği Feature-First ve Clean Architecture katmanlarıyla yapılandırılır:
 
-A few resources to get you started if this is your first Flutter project:
+- `lib/features/notes/domain`: not entity'si, repository sözleşmesi ve use case'ler.
+- `lib/features/notes/data`: Drift veritabanı, DAO, repository uygulamaları ve dosya deposu.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Not akışının ekranları `lib/features/notes/presentation/screens` altındadır.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+## Yerel veri
+
+Android ve iOS'ta not metaverileri Drift/SQLite veritabanında saklanır. Eski
+JSON, SharedPreferences veya Base64 notları içe aktarılmaz; uygulama yeni
+depolama düzeniyle temiz başlar.
+
+Not metinleri uygulamanın belgeler dizinindeki `text/` altında; görseller,
+sesler ve videolar `media/images/`, `media/audio/` ve `media/video/` altında;
+PDF'ler `pdf/`, diğer ekler `documents/` altında tutulur. SQLite yalnızca
+not alanlarını ve bu dosyalara referansları saklar. Kopyalama aynı dosya
+referansını kullanır; dosya, son not referansı kaldırıldığında temizlenir.
+
+Web'de not metaverileri SharedPreferences'ta, metin ve ekler IndexedDB'de
+saklanır. AI isteği hazırlanırken gereken görsel, ses veya video içeriği
+yalnızca istek için geçici olarak Base64'e çevrilir; uygulama veritabanında
+ve dosya deposunda Base64 tutulmaz.
+
+## Geliştirme
+
+```shell
+flutter pub get
+dart run build_runner build
+flutter analyze
+flutter test
+```

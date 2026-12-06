@@ -449,7 +449,7 @@ class _LockScreenState extends State<LockScreen> {
     required VoidCallback onTap,
     String? tooltip,
   }) {
-    return InkWell(
+    final button = InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(40),
       child: Container(
@@ -459,5 +459,7 @@ class _LockScreenState extends State<LockScreen> {
         child: Icon(icon, size: 28, color: color),
       ),
     );
+    if (tooltip == null) return button;
+    return Tooltip(message: tooltip, child: button);
   }
 }

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
 
 class AiAnalysisResult {
@@ -218,11 +219,14 @@ class AiService {
     });
 
     // 2. Fotoğrafları ekle (Maksimum ilk 3 fotoğraf - hız ve kota tasarrufu için)
-    for (int i = 0; i < note.imagesBase64.length && i < 3; i++) {
+    for (int i = 0; i < note.imagesFilePaths.length && i < 3; i++) {
+      final imageData = base64Encode(
+        await NoteFileStorage.readBytes(note.imagesFilePaths[i]),
+      );
       parts.add({
         'inline_data': {
           'mime_type': 'image/jpeg',
-          'data': note.imagesBase64[i],
+          'data': imageData,
         },
       });
     }
@@ -230,7 +234,10 @@ class AiService {
     // 3. Ses kayıtlarını ekle (maksimum 2 adet — kota tasarrufu)
     for (int i = 0; i < note.audios.length && i < 2; i++) {
       final audio = note.audios[i];
-      if (audio.base64Data.isNotEmpty) {
+      if (audio.filePath.isNotEmpty) {
+        final audioData = base64Encode(
+          await NoteFileStorage.readBytes(audio.filePath),
+        );
         // Dosya adından mime_type tespiti (örn: kayit.m4a → audio/m4a)
         final ext = audio.name.contains('.')
             ? audio.name.split('.').last.toLowerCase()
@@ -244,7 +251,7 @@ class AiService {
           _ => 'audio/m4a', // Android varsayılan kayıt formatı
         };
         parts.add({
-          'inline_data': {'mime_type': mimeType, 'data': audio.base64Data},
+          'inline_data': {'mime_type': mimeType, 'data': audioData},
         });
       }
     }
@@ -252,7 +259,10 @@ class AiService {
     // 4. Video içeriklerini ekle (maksimum 2 adet — kota tasarrufu)
     for (int i = 0; i < note.videos.length && i < 2; i++) {
       final video = note.videos[i];
-      if (video.base64Data.isNotEmpty) {
+      if (video.filePath.isNotEmpty) {
+        final videoData = base64Encode(
+          await NoteFileStorage.readBytes(video.filePath),
+        );
         final ext = video.name.contains('.')
             ? video.name.split('.').last.toLowerCase()
             : '';
@@ -264,7 +274,7 @@ class AiService {
           _ => 'video/mp4', // Android varsayılan video formatı
         };
         parts.add({
-          'inline_data': {'mime_type': mimeType, 'data': video.base64Data},
+          'inline_data': {'mime_type': mimeType, 'data': videoData},
         });
       }
     }

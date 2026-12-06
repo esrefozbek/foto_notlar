@@ -1,14 +1,11 @@
-import 'dart:typed_data';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import '../models/note.dart';
+import 'note_file_image.dart';
 
 /// Not listesinde ve ızgara görünümünde kullanılan kart widget'ı.
 ///
-/// [imageBytes] parent tarafından (thumbnail cache'inden) sağlanır;
-/// bu widget içinde base64 decode yapılmaz.
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
@@ -16,12 +13,10 @@ class NoteCard extends StatelessWidget {
     required this.onTap,
     required this.onDelete,
     required this.onLongPress,
-    this.imageBytes,
     this.isCompact = false,
   });
 
   final Note note;
-  final Uint8List? imageBytes;
   final bool isCompact;
   final VoidCallback onTap;
   final VoidCallback onDelete;
@@ -55,14 +50,12 @@ class NoteCard extends StatelessWidget {
           child: isCompact
               ? _CompactLayout(
                   note: note,
-                  imageBytes: imageBytes,
                   textColor: textColor,
                   secondaryTextColor: secondaryTextColor,
                   onDelete: onDelete,
                 )
               : _GridLayout(
                   note: note,
-                  imageBytes: imageBytes,
                   textColor: textColor,
                   secondaryTextColor: secondaryTextColor,
                   onDelete: onDelete,
@@ -78,14 +71,12 @@ class NoteCard extends StatelessWidget {
 class _CompactLayout extends StatelessWidget {
   const _CompactLayout({
     required this.note,
-    required this.imageBytes,
     required this.textColor,
     required this.secondaryTextColor,
     required this.onDelete,
   });
 
   final Note note;
-  final Uint8List? imageBytes;
   final Color textColor;
   final Color secondaryTextColor;
   final VoidCallback onDelete;
@@ -95,8 +86,8 @@ class _CompactLayout extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (imageBytes != null)
-          _ThumbnailBox(note: note, imageBytes: imageBytes!),
+        if (note.firstImagePath != null)
+          _ThumbnailBox(note: note),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.all(12.0),
@@ -151,14 +142,12 @@ class _CompactLayout extends StatelessWidget {
 class _GridLayout extends StatelessWidget {
   const _GridLayout({
     required this.note,
-    required this.imageBytes,
     required this.textColor,
     required this.secondaryTextColor,
     required this.onDelete,
   });
 
   final Note note;
-  final Uint8List? imageBytes;
   final Color textColor;
   final Color secondaryTextColor;
   final VoidCallback onDelete;
@@ -168,13 +157,16 @@ class _GridLayout extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (imageBytes != null)
+        if (note.firstImagePath != null)
           Expanded(
             flex: 4,
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Image.memory(imageBytes!, fit: BoxFit.cover),
+                NoteFileImage(
+                  path: note.firstImagePath!,
+                  fit: BoxFit.cover,
+                ),
                 if (note.isPinned)
                   Positioned(
                     top: 6,
@@ -192,7 +184,7 @@ class _GridLayout extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (note.imagesBase64.length > 1)
+                if (note.imagesFilePaths.length > 1)
                   Positioned(
                     bottom: 6,
                     right: 6,
@@ -215,7 +207,7 @@ class _GridLayout extends StatelessWidget {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            '+${note.imagesBase64.length - 1}',
+                            '+${note.imagesFilePaths.length - 1}',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 10,
@@ -230,7 +222,7 @@ class _GridLayout extends StatelessWidget {
             ),
           ),
         Expanded(
-          flex: imageBytes != null ? 3 : 5,
+          flex: note.firstImagePath != null ? 3 : 5,
           child: Padding(
             padding: const EdgeInsets.all(12.0),
             child: Column(
@@ -240,7 +232,6 @@ class _GridLayout extends StatelessWidget {
                   note: note,
                   textColor: textColor,
                   hidePinWhenImagePresent: true,
-                  imageBytes: imageBytes,
                 ),
                 if (note.hasAudio ||
                     note.hasDocuments ||
@@ -255,7 +246,9 @@ class _GridLayout extends StatelessWidget {
                 Expanded(
                   child: Text(
                     note.content,
-                    maxLines: imageBytes != null ? 2 : 4,
+                    maxLines: note.firstImagePath != null
+                        ? 2
+                        : 4,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: secondaryTextColor),
                   ),
@@ -287,10 +280,9 @@ class _GridLayout extends StatelessWidget {
 
 /// Listte thumbnail; birden fazla foto varsa "+N" rozeti gösterir.
 class _ThumbnailBox extends StatelessWidget {
-  const _ThumbnailBox({required this.note, required this.imageBytes});
+  const _ThumbnailBox({required this.note});
 
   final Note note;
-  final Uint8List imageBytes;
 
   @override
   Widget build(BuildContext context) {
@@ -300,8 +292,8 @@ class _ThumbnailBox extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Image.memory(imageBytes, fit: BoxFit.cover),
-          if (note.imagesBase64.length > 1)
+          NoteFileImage(path: note.firstImagePath!, fit: BoxFit.cover),
+          if (note.imagesFilePaths.length > 1)
             Positioned(
               bottom: 4,
               right: 4,
@@ -312,7 +304,7 @@ class _ThumbnailBox extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  '+${note.imagesBase64.length - 1}',
+                  '+${note.imagesFilePaths.length - 1}',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 10,
@@ -333,18 +325,16 @@ class _TitleRow extends StatelessWidget {
     required this.note,
     required this.textColor,
     this.hidePinWhenImagePresent = false,
-    this.imageBytes,
   });
 
   final Note note;
   final Color textColor;
   final bool hidePinWhenImagePresent;
-  final Uint8List? imageBytes;
 
   @override
   Widget build(BuildContext context) {
     final showPin = hidePinWhenImagePresent
-        ? (note.isPinned && imageBytes == null)
+        ? (note.isPinned && note.firstImagePath == null)
         : note.isPinned;
 
     return Row(

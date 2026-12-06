@@ -1,12 +1,11 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
+import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
 import 'rename_item_dialog.dart';
 
@@ -58,15 +57,19 @@ class VideoListWidget extends StatelessWidget {
         );
         return;
       }
-      final bytes = base64Decode(video.base64Data);
-      final tempDir = await getTemporaryDirectory();
-      final cleanName = video.name.replaceAll(RegExp(r'[\\/:"*?<>|]'), '_');
-      final ext = cleanName.contains('.') ? '' : '.mp4';
-      final file = File('${tempDir.path}/video_${video.id}_$cleanName$ext');
-      if (!await file.exists() || await file.length() != bytes.length) {
-        await file.writeAsBytes(bytes);
+      if (video.filePath.isNotEmpty) {
+        final result = await OpenFilex.open(video.filePath);
+        if (result.type != ResultType.done && context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Video açılamadı: ${result.message}')),
+          );
+        }
+        return;
       }
-      final result = await OpenFilex.open(file.path);
+      if (video.filePath.isEmpty) {
+        throw StateError('Video dosyasının yerel yolu bulunamadı.');
+      }
+      final result = await OpenFilex.open(video.filePath);
       if (result.type != ResultType.done && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Video açılamadı: ${result.message}')),
@@ -316,6 +319,7 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
   bool _isLoading = true;
   String? _errorMsg;
   String? _cachedFilePath;
+  String? _webObjectUrl;
   bool _isMuted = false;
 
   @override
@@ -326,26 +330,19 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
 
   Future<void> _initVideoPlayer() async {
     try {
-      final bytes = base64Decode(widget.video.base64Data);
-
       if (kIsWeb) {
-        final uri = Uri.dataFromBytes(bytes, mimeType: 'video/mp4');
-        _controller = VideoPlayerController.networkUrl(uri);
-      } else {
-        final tempDir = await getTemporaryDirectory();
-        final cleanName = widget.video.name.replaceAll(
-          RegExp(r'[\\/:"*?<>|]'),
-          '_',
+        _webObjectUrl = await NoteFileStorage.createObjectUrl(
+          widget.video.filePath,
         );
-        final ext = cleanName.contains('.') ? '' : '.mp4';
-        final file = File(
-          '${tempDir.path}/play_${widget.video.id}_$cleanName$ext',
+        _controller = VideoPlayerController.networkUrl(
+          Uri.parse(_webObjectUrl!),
         );
-        if (!await file.exists() || await file.length() != bytes.length) {
-          await file.writeAsBytes(bytes);
-        }
+      } else if (widget.video.filePath.isNotEmpty) {
+        final file = File(widget.video.filePath);
         _cachedFilePath = file.path;
         _controller = VideoPlayerController.file(file);
+      } else {
+        throw StateError('Video dosyasının yerel yolu bulunamadı.');
       }
 
       await _controller!.initialize();
@@ -373,6 +370,9 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
   void dispose() {
     _controller?.removeListener(_onControllerUpdate);
     _controller?.dispose();
+    if (_webObjectUrl != null) {
+      NoteFileStorage.releaseObjectUrl(_webObjectUrl!);
+    }
     super.dispose();
   }
 
