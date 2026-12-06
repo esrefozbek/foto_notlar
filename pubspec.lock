@@ -1338,6 +1338,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.4"
+  ym_video_thumbnail:
+    dependency: "direct main"
+    description:
+      name: ym_video_thumbnail
+      sha256: "7c185777ae058cbde3636e774704cedef200eb0248acea949652217cf7636d93"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.0.0"
 sdks:
   dart: ">=3.14.0 <4.0.0"
   flutter: ">=3.47.0"

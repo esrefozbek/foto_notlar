@@ -124,6 +124,7 @@ class NoteFileStorage {
         ...note.audios.map((item) => item.filePath),
         ...note.documents.map((item) => item.filePath),
         ...note.videos.map((item) => item.filePath),
+        ...note.videos.map((item) => item.thumbnailFilePath),
       ],
     }..remove('');
   }

@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 
 import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
+import 'note_file_image.dart';
 import 'rename_item_dialog.dart';
 
 class VideoListWidget extends StatelessWidget {
@@ -14,6 +15,7 @@ class VideoListWidget extends StatelessWidget {
   final Function(int index) onDelete;
   final Function(int index, String newName) onRename;
   final Function(int index)? onTransfer;
+  final Function(int index)? onGenerateThumbnail;
 
   const VideoListWidget({
     super.key,
@@ -21,6 +23,7 @@ class VideoListWidget extends StatelessWidget {
     required this.onDelete,
     required this.onRename,
     this.onTransfer,
+    this.onGenerateThumbnail,
   });
 
   Future<void> _showRenameDialog(BuildContext context, int index) async {
@@ -146,10 +149,31 @@ class VideoListWidget extends StatelessWidget {
                           ),
                         ],
                       ),
-                      child: const Icon(
-                        Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 30,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (video.thumbnailFilePath.isNotEmpty)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: NoteFileImage(
+                                path: video.thumbnailFilePath,
+                                fit: BoxFit.cover,
+                              ),
+                            )
+                          else
+                            const Icon(
+                              Icons.videocam_rounded,
+                              color: Colors.white,
+                              size: 26,
+                            ),
+                          const Center(
+                            child: Icon(
+                              Icons.play_circle_fill_rounded,
+                              color: Colors.white,
+                              size: 28,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -225,11 +249,25 @@ class VideoListWidget extends StatelessWidget {
                         _showRenameDialog(context, index);
                       } else if (val == 'transfer') {
                         onTransfer?.call(index);
+                      } else if (val == 'thumbnail') {
+                        onGenerateThumbnail?.call(index);
                       } else if (val == 'delete') {
                         onDelete(index);
                       }
                     },
                     itemBuilder: (_) => [
+                      if (video.thumbnailFilePath.isEmpty &&
+                          onGenerateThumbnail != null)
+                        const PopupMenuItem(
+                          value: 'thumbnail',
+                          child: Row(
+                            children: [
+                              Icon(Icons.image_search_outlined, size: 18),
+                              SizedBox(width: 8),
+                              Text('Önizlemeyi oluştur'),
+                            ],
+                          ),
+                        ),
                       const PopupMenuItem(
                         value: 'play',
                         child: Row(

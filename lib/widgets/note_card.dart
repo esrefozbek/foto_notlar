@@ -86,7 +86,7 @@ class _CompactLayout extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (note.firstImagePath != null)
+        if (note.coverPath != null)
           _ThumbnailBox(note: note),
         Expanded(
           child: Padding(
@@ -157,14 +157,14 @@ class _GridLayout extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (note.firstImagePath != null)
+        if (note.coverPath != null)
           Expanded(
             flex: 4,
             child: Stack(
               fit: StackFit.expand,
               children: [
                 NoteFileImage(
-                  path: note.firstImagePath!,
+                  path: note.coverPath!,
                   fit: BoxFit.cover,
                 ),
                 if (note.isPinned)
@@ -222,7 +222,7 @@ class _GridLayout extends StatelessWidget {
             ),
           ),
         Expanded(
-          flex: note.firstImagePath != null ? 3 : 5,
+          flex: note.coverPath != null ? 3 : 5,
           child: Padding(
             padding: const EdgeInsets.all(12.0),
             child: Column(
@@ -246,7 +246,7 @@ class _GridLayout extends StatelessWidget {
                 Expanded(
                   child: Text(
                     note.content,
-                    maxLines: note.firstImagePath != null
+                    maxLines: note.coverPath != null
                         ? 2
                         : 4,
                     overflow: TextOverflow.ellipsis,
@@ -292,7 +292,7 @@ class _ThumbnailBox extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          NoteFileImage(path: note.firstImagePath!, fit: BoxFit.cover),
+          NoteFileImage(path: note.coverPath!, fit: BoxFit.cover),
           if (note.imagesFilePaths.length > 1)
             Positioned(
               bottom: 4,
@@ -334,7 +334,7 @@ class _TitleRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final showPin = hidePinWhenImagePresent
-        ? (note.isPinned && note.firstImagePath == null)
+        ? (note.isPinned && note.coverPath == null)
         : note.isPinned;
 
     return Row(

@@ -109,11 +109,13 @@ class VideoItem {
   final int sizeBytes;
   final int durationSeconds;
   String filePath;
+  String thumbnailFilePath;
 
   VideoItem({
     required this.id,
     required this.name,
     this.filePath = '',
+    this.thumbnailFilePath = '',
     required this.sizeBytes,
     this.durationSeconds = 0,
   });
@@ -122,6 +124,7 @@ class VideoItem {
     'id': id,
     'name': name,
     'filePath': filePath,
+    'thumbnailFilePath': thumbnailFilePath,
     'sizeBytes': sizeBytes,
     'durationSeconds': durationSeconds,
   };
@@ -130,6 +133,7 @@ class VideoItem {
     id: map['id'] ?? '',
     name: map['name'] ?? 'Video',
     filePath: map['filePath'] ?? '',
+    thumbnailFilePath: map['thumbnailFilePath'] ?? '',
     sizeBytes: map['sizeBytes'] ?? 0,
     durationSeconds: map['durationSeconds'] ?? 0,
   );
@@ -146,12 +150,14 @@ class VideoItem {
     String? id,
     String? name,
     String? filePath,
+    String? thumbnailFilePath,
     int? sizeBytes,
     int? durationSeconds,
   }) => VideoItem(
     id: id ?? this.id,
     name: name ?? this.name,
     filePath: filePath ?? this.filePath,
+    thumbnailFilePath: thumbnailFilePath ?? this.thumbnailFilePath,
     sizeBytes: sizeBytes ?? this.sizeBytes,
     durationSeconds: durationSeconds ?? this.durationSeconds,
   );
@@ -216,6 +222,7 @@ class Note {
   DateTime createdAt;
   DateTime updatedAt;
   List<String> imagesFilePaths;
+  String? coverThumbnailPath;
   List<AudioItem> audios;
   List<DocumentItem> documents;
   List<VideoItem> videos;
@@ -238,6 +245,7 @@ class Note {
     required this.createdAt,
     required this.updatedAt,
     List<String>? imagesFilePaths,
+    this.coverThumbnailPath,
     List<AudioItem>? audios,
     List<DocumentItem>? documents,
     List<VideoItem>? videos,
@@ -261,6 +269,26 @@ class Note {
   bool get hasImages => imagesFilePaths.isNotEmpty;
   String? get firstImagePath =>
       imagesFilePaths.isNotEmpty ? imagesFilePaths.first : null;
+  String? get coverPath {
+    final selected = coverThumbnailPath;
+    if (selected != null &&
+        selected.isNotEmpty &&
+        _availableThumbnailPaths.contains(selected)) {
+      return selected;
+    }
+    if (firstImagePath != null) return firstImagePath;
+    for (final video in videos) {
+      if (video.thumbnailFilePath.isNotEmpty) return video.thumbnailFilePath;
+    }
+    return null;
+  }
+
+  Set<String> get _availableThumbnailPaths => {
+    ...imagesFilePaths,
+    ...videos
+        .map((video) => video.thumbnailFilePath)
+        .where((path) => path.isNotEmpty),
+  };
   bool get hasAudio => audios.isNotEmpty;
   bool get hasDocuments => documents.isNotEmpty;
   bool get hasVideos => videos.isNotEmpty;
@@ -283,6 +311,7 @@ class Note {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'imagesFilePaths': imagesFilePaths,
+    'coverThumbnailPath': coverThumbnailPath,
     'audios': audios.map((a) => a.toMap()).toList(),
     'documents': documents.map((d) => d.toMap()).toList(),
     'videos': videos.map((v) => v.toMap()).toList(),
@@ -338,6 +367,7 @@ class Note {
       createdAt: DateTime.tryParse(map['createdAt'] ?? '') ?? DateTime.now(),
       updatedAt: DateTime.tryParse(map['updatedAt'] ?? '') ?? DateTime.now(),
       imagesFilePaths: imagePaths,
+      coverThumbnailPath: map['coverThumbnailPath'] as String?,
       audios: audios,
       documents: docs,
       videos: videos,

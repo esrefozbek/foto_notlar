@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ym_video_thumbnail/ym_video_thumbnail.dart';
 
 import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
@@ -40,9 +42,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   late int _selectedColor;
   late String _selectedFont;
   LocationItem? _location;
+  String? _coverThumbnailPath;
   DateTime? _reminderDateTime;
   bool _isSaving = false;
   bool _isExiting = false;
+  bool _showBackButton = false;
   String? _aiVisualSummary;
   String? _aiAudioTranscript;
   List<String> _aiKeywords = [];
@@ -57,6 +61,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   late List<({String id, String name})> _originalDocRefs;
   late List<({String id, String name})> _originalVideoRefs;
   LocationItem? _originalLocation;
+  String? _originalCoverThumbnailPath;
   DateTime? _originalReminder;
 
   bool _locationsEqual(LocationItem? a, LocationItem? b) {
@@ -107,6 +112,42 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     return false;
   }
 
+  Future<String> _createVideoThumbnail(String videoPath, String videoId) async {
+    if (kIsWeb || videoPath.isEmpty) return '';
+    try {
+      final bytes = await VideoThumbnail.thumbnailData(
+        video: videoPath,
+        imageFormat: ImageFormat.jpeg,
+        maxWidth: 480,
+        quality: 72,
+      );
+      if (bytes == null || bytes.isEmpty) return '';
+      return await NoteFileStorage.saveAttachment(
+        'media/thumbnails',
+        'jpg',
+        '${videoId}_thumbnail_${DateTime.now().microsecondsSinceEpoch}',
+        bytes,
+      );
+    } catch (error) {
+      debugPrint('Video thumbnail could not be generated: $error');
+      return '';
+    }
+  }
+
+  Future<void> _regenerateVideoThumbnail(int index) async {
+    final video = _videos[index];
+    final path = await _createVideoThumbnail(video.filePath, video.id);
+    if (!mounted) return;
+    if (path.isEmpty) {
+      _showError('Bu videonun önizlemesi oluşturulamadı. Video kullanılabilir.');
+      return;
+    }
+    setState(() {
+      video.thumbnailFilePath = path;
+      _coverThumbnailPath ??= path;
+    });
+  }
+
   void _syncOriginalMediaSnapshots() {
     _originalImagesFilePaths = List<String>.from(_imagesFilePaths);
     _originalAudioRefs = _audios.map((a) => (id: a.id, name: a.name)).toList();
@@ -123,6 +164,17 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     if (_audioRefsChanged()) return true;
     if (_docRefsChanged()) return true;
     if (_videoRefsChanged()) return true;
+    if (widget.note != null) {
+      for (final video in _videos) {
+        final originals = widget.note!.videos
+            .where((item) => item.id == video.id);
+        if (originals.isNotEmpty &&
+            originals.first.thumbnailFilePath != video.thumbnailFilePath) {
+          return true;
+        }
+      }
+    }
+    if (_coverThumbnailPath != _originalCoverThumbnailPath) return true;
     if (!_locationsEqual(_location, _originalLocation)) return true;
     if (_reminderDateTime != _originalReminder) return true;
     return false;
@@ -155,6 +207,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   @override
   void initState() {
     super.initState();
+    _loadBackButtonPreference();
     _titleController = TextEditingController(text: widget.note?.title ?? '');
     _contentController = TextEditingController(
       text: widget.note?.content ?? '',
@@ -162,6 +215,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _selectedColor = widget.note?.colorValue ?? 0xFFFFFFFF;
     _selectedFont = widget.note?.fontFamily ?? 'default';
     _location = widget.note?.location;
+    _coverThumbnailPath = widget.note?.coverThumbnailPath;
     _reminderDateTime = widget.note?.reminderDateTime;
 
     if (widget.note != null) {
@@ -182,7 +236,24 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _originalFont = _selectedFont;
     _syncOriginalMediaSnapshots();
     _originalLocation = _location;
+    _originalCoverThumbnailPath = _coverThumbnailPath;
     _originalReminder = _reminderDateTime;
+  }
+
+  Future<void> _loadBackButtonPreference() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _showBackButton = preferences.getBool('show_note_editor_back_button') ?? false;
+    });
+  }
+
+  Future<void> _toggleBackButtonPreference() async {
+    final nextValue = !_showBackButton;
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool('show_note_editor_back_button', nextValue);
+    if (!mounted) return;
+    setState(() => _showBackButton = nextValue);
   }
 
   @override
@@ -648,6 +719,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         sourcePath: kIsWeb ? null : path,
         bytes: bytes,
       );
+      final thumbnailPath = await _createVideoThumbnail(filePath, videoId);
       final size = await file.length();
       setState(() {
         _videos.add(
@@ -655,6 +727,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             id: videoId,
             name: name,
             filePath: filePath,
+            thumbnailFilePath: thumbnailPath,
             sizeBytes: size,
           ),
         );
@@ -714,6 +787,71 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _chooseCoverThumbnail() async {
+    final candidates = <String>[
+      ..._imagesFilePaths,
+      ..._videos
+          .map((video) => video.thumbnailFilePath)
+          .where((path) => path.isNotEmpty),
+    ];
+    if (candidates.isEmpty) return;
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Not kapağını seç'),
+        content: SizedBox(
+          width: 360,
+          child: GridView.builder(
+            shrinkWrap: true,
+            itemCount: candidates.length,
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              crossAxisSpacing: 8,
+              mainAxisSpacing: 8,
+            ),
+            itemBuilder: (context, index) {
+              final path = candidates[index];
+              final isSelected = path == _coverThumbnailPath ||
+                  (_coverThumbnailPath == null &&
+                      path == (_imagesFilePaths.isNotEmpty
+                          ? _imagesFilePaths.first
+                          : candidates.first));
+              return InkWell(
+                onTap: () => Navigator.pop(dialogContext, path),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: NoteFileImage(path: path, fit: BoxFit.cover),
+                    ),
+                    if (isSelected)
+                      const Align(
+                        alignment: Alignment.topRight,
+                        child: Padding(
+                          padding: EdgeInsets.all(4),
+                          child: Icon(Icons.check_circle, color: Colors.white),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('İptal'),
+          ),
+        ],
+      ),
+    );
+    if (selected != null && mounted) {
+      setState(() => _coverThumbnailPath = selected);
+    }
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -1098,6 +1236,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       // Değişiklik yoksa eski tarihi koru
       updatedAt: changed ? now : (widget.note?.updatedAt ?? now),
       imagesFilePaths: _imagesFilePaths,
+      coverThumbnailPath: _coverThumbnailPath,
       audios: _audios,
       documents: _documents,
       videos: _videos,
@@ -1350,17 +1489,20 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           backgroundColor: Colors.transparent,
           elevation: 0,
           foregroundColor: textColor,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back_rounded),
-            tooltip: 'Geri',
-            onPressed: _handleExit,
-          ),
+          automaticallyImplyLeading: false,
+          leading: _showBackButton
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  tooltip: 'Geri',
+                  onPressed: _handleExit,
+                )
+              : null,
           title: Text(
             widget.note == null ? 'Yeni Not' : 'Notu Düzenle',
             style: TextStyle(color: textColor, fontWeight: FontWeight.bold),
           ),
           actions: [
-            // Alarm / Hatırlatıcı
+            // Sık kullanılan eylemler araç çubuğunda kalır.
             IconButton(
               icon: Icon(
                 _reminderDateTime != null
@@ -1373,59 +1515,120 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                   : 'Alarm / Hatırlatıcı Kur',
               onPressed: _pickAlarm,
             ),
-            // Konum
-            IconButton(
-              icon: Icon(
-                _location != null
-                    ? Icons.location_on_rounded
-                    : Icons.location_off_outlined,
-                color: _location != null ? Colors.green : null,
-              ),
-              tooltip: _location != null
-                  ? 'Konumu Düzenle / Kaldır'
-                  : 'Konum Ekle',
-              onPressed: _pickLocation,
+            PopupMenuButton<String>(
+              tooltip: 'Diğer işlemler',
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (action) {
+                switch (action) {
+                  case 'location':
+                    _pickLocation();
+                    break;
+                  case 'history':
+                    _showChangeLog();
+                    break;
+                  case 'video':
+                    _showVideoOptions();
+                    break;
+                  case 'document':
+                    _pickDocuments();
+                    break;
+                  case 'audio':
+                    _showAudioOptions();
+                    break;
+                  case 'image':
+                    _showImagePickerOptions();
+                    break;
+                  case 'toggleBackButton':
+                    _toggleBackButtonPreference();
+                    break;
+                  case 'cover':
+                    _chooseCoverThumbnail();
+                    break;
+                }
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'location',
+                  child: ListTile(
+                    leading: Icon(
+                      _location != null
+                          ? Icons.location_on_rounded
+                          : Icons.location_off_outlined,
+                    ),
+                    title: Text(
+                      _location != null
+                          ? 'Konumu düzenle / kaldır'
+                          : 'Konum ekle',
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                if (widget.note != null)
+                  const PopupMenuItem(
+                    value: 'history',
+                    child: ListTile(
+                      leading: Icon(Icons.history_rounded),
+                      title: Text('Değişiklik geçmişi'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                PopupMenuItem(
+                  value: 'toggleBackButton',
+                  child: ListTile(
+                    leading: const Icon(Icons.arrow_back_rounded),
+                    title: const Text('Geri okunu göster'),
+                    trailing: Icon(
+                      _showBackButton
+                          ? Icons.check_box_rounded
+                          : Icons.check_box_outline_blank_rounded,
+                    ),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                if (_imagesFilePaths.isNotEmpty ||
+                    _videos.any((video) => video.thumbnailFilePath.isNotEmpty))
+                  const PopupMenuItem(
+                    value: 'cover',
+                    child: ListTile(
+                      leading: Icon(Icons.photo_size_select_actual_outlined),
+                      title: Text('Not kapağını seç'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                const PopupMenuItem(
+                  value: 'video',
+                  child: ListTile(
+                    leading: Icon(Icons.videocam_outlined),
+                    title: Text('Video ekle'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'document',
+                  child: ListTile(
+                    leading: Icon(Icons.attach_file_rounded),
+                    title: Text('Belge ekle'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'audio',
+                  child: ListTile(
+                    leading: Icon(Icons.mic_none_outlined),
+                    title: Text('Ses kaydı ve müzik'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'image',
+                  child: ListTile(
+                    leading: Icon(Icons.add_photo_alternate_outlined),
+                    title: Text('Fotoğraf ekle'),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ],
             ),
-            // Geçmiş
-            if (widget.note != null)
-              IconButton(
-                icon: const Icon(Icons.history_rounded),
-                tooltip: 'Değişiklik Geçmişi',
-                onPressed: _showChangeLog,
-              ),
-            // Video
-            IconButton(
-              icon: Icon(
-                Icons.videocam_outlined,
-                color: _videos.isNotEmpty ? Colors.red.shade700 : null,
-              ),
-              tooltip: 'Video Ekle',
-              onPressed: _showVideoOptions,
-            ),
-            // Belge
-            IconButton(
-              icon: const Icon(Icons.attach_file_rounded),
-              tooltip: 'Belge Ekle (PDF, Word, Excel...)',
-              onPressed: _pickDocuments,
-            ),
-            // Ses
-            IconButton(
-              icon: Icon(
-                _audios.isNotEmpty
-                    ? Icons.graphic_eq_rounded
-                    : Icons.mic_none_outlined,
-                color: _audios.isNotEmpty ? Colors.deepPurple : null,
-              ),
-              tooltip: 'Ses Kaydı & Müzik Ekle',
-              onPressed: _showAudioOptions,
-            ),
-            // Fotoğraf
-            IconButton(
-              icon: const Icon(Icons.add_photo_alternate_outlined),
-              tooltip: 'Fotoğraf Ekle (Çoklu)',
-              onPressed: _showImagePickerOptions,
-            ),
-            // Kaydet
             IconButton(
               icon: _isSaving
                   ? const SizedBox(
@@ -1648,6 +1851,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                       if (_videos.isNotEmpty) ...[
                         VideoListWidget(
                           videos: _videos,
+                          onGenerateThumbnail: _regenerateVideoThumbnail,
                           onDelete: (idx) =>
                               setState(() => _videos.removeAt(idx)),
                           onRename: (idx, newName) =>

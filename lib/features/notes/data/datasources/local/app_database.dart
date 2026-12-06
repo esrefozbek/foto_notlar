@@ -31,10 +31,9 @@ class AppDatabase extends _$AppDatabase {
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
-      if (from < 2) {
-        await migrator.deleteTable('notes');
-        await migrator.createAll();
-      }
+      // Never drop and recreate user data as a migration fallback. This
+      // database starts at schema version 2; add explicit, incremental
+      // migrations here for every later schemaVersion change.
     },
   );
 }

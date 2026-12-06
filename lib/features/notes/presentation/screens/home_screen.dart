@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:ym_video_thumbnail/ym_video_thumbnail.dart';
 
 import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
@@ -475,6 +476,27 @@ class _HomeScreenState extends State<HomeScreen> {
           sourcePath: sourcePath,
           bytes: bytes,
         );
+        String thumbnailPath = '';
+        if (!kIsWeb) {
+          try {
+            final thumbnailBytes = await VideoThumbnail.thumbnailData(
+              video: storedPath,
+              imageFormat: ImageFormat.jpeg,
+              maxWidth: 480,
+              quality: 72,
+            );
+            if (thumbnailBytes != null && thumbnailBytes.isNotEmpty) {
+              thumbnailPath = await NoteFileStorage.saveAttachment(
+                'media/thumbnails',
+                'jpg',
+                '${videoId}_thumbnail_${DateTime.now().microsecondsSinceEpoch}',
+                thumbnailBytes,
+              );
+            }
+          } catch (error) {
+            debugPrint('Video thumbnail could not be generated: $error');
+          }
+        }
         final dateStr = DateFormat('d MMMM, HH:mm', 'tr_TR').format(now);
         final newNote = Note(
           id: now.millisecondsSinceEpoch.toString(),
@@ -487,6 +509,7 @@ class _HomeScreenState extends State<HomeScreen> {
               id: videoId,
               name: name,
               filePath: storedPath,
+              thumbnailFilePath: thumbnailPath,
               sizeBytes: fileSize ?? bytes?.length ?? 0,
             ),
           ],
