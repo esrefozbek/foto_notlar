@@ -3,14 +3,17 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:ym_video_thumbnail/ym_video_thumbnail.dart';
 
 import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
 import '../../../../services/alarm_service.dart';
 import '../../../../services/note_storage.dart';
+import '../../../../services/notes_backup_service.dart';
 import '../../../../services/security_service.dart';
 import '../../../../widgets/ai_settings_dialog.dart';
+import '../../../../widgets/backup_password_dialog.dart';
 import '../../../../widgets/note_card.dart';
 import '../../../../widgets/voice_recorder_dialog.dart';
 import '../../../../screens/lock_screen.dart';
@@ -751,6 +754,240 @@ class _HomeScreenState extends State<HomeScreen> {
   // YEDEKLEME / GERİ YÜKLEME
   // ──────────────────────────────────────────────────────────────────────────
 
+  Future<void> _exportBackup() async {
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => const BackupPasswordDialog(confirmPassword: true),
+    );
+    if (password == null || !mounted) return;
+
+    try {
+      final exported = await _withBackupProgress<bool>('Şifreli yedek hazırlanıyor...', () async {
+        final notes = await NoteStorage.loadNotes();
+        if (kIsWeb) {
+          final bytes = await NotesBackupService.createBackupBytes(
+            notes,
+            password,
+          );
+          final savedFile = await FilePicker.saveFile(
+            fileName:
+                'foto-notlar-${DateTime.now().millisecondsSinceEpoch}.fnbackup',
+            bytes: bytes,
+            mimeType: 'application/octet-stream',
+            dialogTitle: 'Şifreli yedeği kaydet',
+          );
+          return savedFile != null;
+        }
+
+        final path = await NotesBackupService.createBackupFile(notes, password);
+        try {
+          final shareResult = await SharePlus.instance.share(
+            ShareParams(
+              files: [XFile(path, mimeType: 'application/octet-stream')],
+              subject: 'Foto Notlar şifreli yedeği',
+              text: 'Yedeği açmak için oluştururken belirlediğiniz parola gerekir.',
+            ),
+          );
+          return shareResult.status != ShareResultStatus.dismissed;
+        } finally {
+          await NotesBackupService.deleteTemporaryBackup(path);
+        }
+      });
+      if (!mounted) return;
+      if (!exported) {
+        _showBackupMessage(
+          kIsWeb
+              ? 'Yedek kaydetme iptal edildi.'
+              : 'Yedek paylaşımı iptal edildi.',
+        );
+        return;
+      }
+      _showBackupMessage(
+        kIsWeb
+            ? 'Şifreli yedek kaydedildi.'
+            : 'Yedek paylaşım menüsünde açıldı; bir yere kaydetmeyi unutmayın.',
+      );
+    } catch (error) {
+      _showBackupError(error);
+    }
+  }
+
+  Future<void> _importBackup() async {
+    final pickedFile = await FilePicker.pickFile(
+      dialogTitle: 'Şifreli yedek dosyasını seç',
+      type: FileType.custom,
+      allowedExtensions: ['fnbackup'],
+    );
+    if (pickedFile == null || !mounted) return;
+
+    final password = await showDialog<String>(
+      context: context,
+      builder: (_) => const BackupPasswordDialog(confirmPassword: false),
+    );
+    if (password == null || !mounted) return;
+
+    final currentNotes = await NoteStorage.loadNotes();
+    if (!mounted) return;
+    final mode = await _chooseBackupImportMode();
+    if (mode == null || !mounted) return;
+    if (mode == BackupImportMode.replace && currentNotes.isNotEmpty) {
+      final confirmed = await _confirmBackupReplace(currentNotes.length);
+      if (!confirmed || !mounted) return;
+    }
+
+    try {
+      final result = await _withBackupProgress<BackupRestoreResult>(
+        'Yedek doğrulanıyor ve geri yükleniyor...',
+        () async {
+          Future<void> saveNotes(List<Note> notes) async {
+            final saved = await NoteStorage.saveNotes(notes);
+            if (!saved) throw StateError('Notlar kaydedilemedi.');
+          }
+
+          if (!kIsWeb && pickedFile.path != null) {
+            return NotesBackupService.restoreBackupFile(
+              path: pickedFile.path!,
+              password: password,
+              existingNotes: currentNotes,
+              mode: mode,
+              saveNotes: saveNotes,
+            );
+          }
+          if (!kIsWeb && pickedFile.path == null) {
+            return NotesBackupService.restoreBackupStream(
+              chunks: pickedFile.readAsByteStream(),
+              password: password,
+              existingNotes: currentNotes,
+              mode: mode,
+              saveNotes: saveNotes,
+            );
+          }
+          return NotesBackupService.restoreBackupBytes(
+            bytes: await pickedFile.readAsBytes(),
+            password: password,
+            existingNotes: currentNotes,
+            mode: mode,
+            saveNotes: saveNotes,
+          );
+        },
+      );
+
+      await _loadNotes();
+      if (!mounted) return;
+      if (mode == BackupImportMode.replace) {
+        for (final note in currentNotes) {
+          await AlarmService.cancelAlarm(note.id);
+        }
+      }
+      for (final note in result.addedNotes) {
+        if (note.reminderDateTime != null) {
+          await AlarmService.scheduleAlarm(note);
+        }
+      }
+      final message = mode == BackupImportMode.replace
+          ? '${result.addedNotes.length} not geri yüklendi.'
+          : '${result.addedNotes.length} yeni not eklendi, '
+                '${result.skippedNotes} mevcut not korundu.';
+      _showBackupMessage(message);
+    } catch (error) {
+      _showBackupError(error);
+    }
+  }
+
+  Future<BackupImportMode?> _chooseBackupImportMode() {
+    return showDialog<BackupImportMode>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Yedek nasıl yüklensin?'),
+        content: const Text(
+          'Birleştirme, aynı kimliğe sahip mevcut notları korur. '
+          'Değiştirme, telefondaki notları yedekteki notlarla değiştirir.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('İptal'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, BackupImportMode.merge),
+            child: const Text('Birleştir'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, BackupImportMode.replace),
+            child: const Text('Mevcut notları değiştir'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _confirmBackupReplace(int noteCount) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Mevcut notlar değiştirilsin mi?'),
+            content: Text(
+              'Telefondaki $noteCount not ve bu notlara bağlı dosyalar '
+              'yedekteki içerikle değiştirilecek. Bu işlem geri alınamaz.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('İptal'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Değiştir'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<T> _withBackupProgress<T>(
+    String message,
+    Future<T> Function() task,
+  ) async {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 20),
+            Expanded(child: Text(message)),
+          ],
+        ),
+      ),
+    );
+    try {
+      return await task();
+    } finally {
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
+  }
+
+  void _showBackupMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _showBackupError(Object error) {
+    debugPrint('Backup operation failed: $error');
+    final message = switch (error) {
+      BackupWrongPasswordException() =>
+        'Parola yanlış veya yedek doğrulanamadı.',
+      InvalidBackupException(:final message) => message,
+      ArgumentError(:final message) => message?.toString() ?? 'Geçersiz bilgi.',
+      _ => 'Yedek işlemi başarısız oldu: $error',
+    };
+    if (mounted) _showBackupMessage(message);
+  }
+
   void _lockApp() {
     Navigator.pushReplacement(
       context,
@@ -818,11 +1055,48 @@ class _HomeScreenState extends State<HomeScreen> {
               _isReorderMode = false;
             }),
           ),
-          // Güvenlik
-          IconButton(
+          PopupMenuButton<String>(
+            tooltip: 'Güvenlik ve yedekleme',
             icon: const Icon(Icons.shield_outlined),
-            tooltip: 'Güvenlik Ayarları',
-            onPressed: _showSecuritySettings,
+            onSelected: (action) {
+              switch (action) {
+                case 'security':
+                  _showSecuritySettings();
+                  break;
+                case 'export':
+                  _exportBackup();
+                  break;
+                case 'import':
+                  _importBackup();
+                  break;
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'security',
+                child: ListTile(
+                  leading: Icon(Icons.lock_outline_rounded),
+                  title: Text('Güvenlik ayarları'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'export',
+                child: ListTile(
+                  leading: Icon(Icons.lock_person_outlined),
+                  title: Text('Şifreli yedek oluştur'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'import',
+                child: ListTile(
+                  leading: Icon(Icons.settings_backup_restore_rounded),
+                  title: Text('Yedekten geri yükle'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+            ],
           ),
         ],
       ),

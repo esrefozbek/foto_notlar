@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
@@ -56,6 +57,56 @@ class NoteFileStorage {
     );
     if (await file.exists()) return file.path;
     await _writeAtomically(file, bytes);
+    return file.path;
+  }
+
+  static Future<String> saveAttachmentStream(
+    String category,
+    String extension,
+    String assetId,
+    Stream<List<int>> chunks,
+  ) async {
+    final normalizedExtension = _extension(extension, '');
+    if (kIsWeb) {
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in chunks) {
+        bytes.add(chunk);
+      }
+      return saveAttachment(
+        category,
+        normalizedExtension,
+        assetId,
+        bytes.takeBytes(),
+      );
+    }
+
+    final directory = await _directory(category);
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}'
+      '${_safeId(assetId)}'
+      '${normalizedExtension.isEmpty ? '' : '.$normalizedExtension'}',
+    );
+    if (await file.exists()) {
+      throw FileSystemException(
+        'A file already exists at the import path.',
+        file.path,
+      );
+    }
+
+    final temporary = File('${file.path}.tmp');
+    final sink = temporary.openWrite();
+    try {
+      await sink.addStream(chunks);
+      await sink.flush();
+    } catch (error, stackTrace) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      if (await temporary.exists()) await temporary.delete();
+      Error.throwWithStackTrace(error, stackTrace);
+    }
+    await sink.close();
+    await _replaceAtomically(temporary, file);
     return file.path;
   }
 
