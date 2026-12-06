@@ -1,10 +1,11 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:ym_video_thumbnail/ym_video_thumbnail.dart';
 
 import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
@@ -12,6 +13,7 @@ import '../../../../services/alarm_service.dart';
 import '../../../../services/note_storage.dart';
 import '../../../../services/notes_backup_service.dart';
 import '../../../../services/security_service.dart';
+import '../../../../services/media_thumbnail_service.dart';
 import '../../../../widgets/ai_settings_dialog.dart';
 import '../../../../widgets/backup_password_dialog.dart';
 import '../../../../widgets/note_card.dart';
@@ -113,7 +115,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _editNote(Note note) async {
     final updatedNote = await Navigator.push<Note>(
       context,
-      MaterialPageRoute(builder: (context) => NoteEditScreen(note: note)),
+      MaterialPageRoute(
+        builder: (context) => NoteEditScreen(
+          note: note,
+          navigationNotes: List<Note>.from(_allNotes),
+        ),
+      ),
     );
 
     // Her halükarda en güncel notları diskten yükle
@@ -343,22 +350,39 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
       if (source == null) return;
-      final XFile? file = await _picker.pickImage(
-        source: source,
-        maxWidth: 1280,
-        maxHeight: 1280,
-        imageQuality: 85,
-      );
-      if (file != null) {
-        final now = DateTime.now();
-        final imageId = 'image_${now.microsecondsSinceEpoch}';
-        final filePath = await NoteFileStorage.importFile(
-          'media/images',
-          'jpg',
-          imageId,
-          sourcePath: kIsWeb ? null : file.path,
-          bytes: kIsWeb ? await file.readAsBytes() : null,
+      List<XFile> files;
+      if (source == ImageSource.gallery) {
+        files = await _picker.pickMultiImage(
+          maxWidth: 1280,
+          maxHeight: 1280,
+          imageQuality: 85,
         );
+      } else {
+        final file = await _picker.pickImage(
+          source: source,
+          maxWidth: 1280,
+          maxHeight: 1280,
+          imageQuality: 85,
+        );
+        files = [?file];
+      }
+      if (files.isNotEmpty) {
+        final now = DateTime.now();
+        final imagePaths = <String>[];
+        for (final file in files) {
+          final imageId = 'image_${DateTime.now().microsecondsSinceEpoch}';
+          final extension = file.name.contains('.')
+              ? file.name.split('.').last
+              : 'jpg';
+          final filePath = await NoteFileStorage.importFile(
+            'media/images',
+            extension,
+            imageId,
+            sourcePath: kIsWeb ? null : file.path,
+            bytes: kIsWeb ? await file.readAsBytes() : null,
+          );
+          imagePaths.add(filePath);
+        }
         final dateStr = DateFormat('d MMMM, HH:mm', 'tr_TR').format(now);
         final newNote = Note(
           id: now.millisecondsSinceEpoch.toString(),
@@ -366,13 +390,17 @@ class _HomeScreenState extends State<HomeScreen> {
           content: '',
           createdAt: now,
           updatedAt: now,
-          imagesFilePaths: [filePath],
+          imagesFilePaths: imagePaths,
           colorValue: 0xFFFFF9C4,
         );
         await _insertQuickNote(newNote);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Fotoğraflı hızlı not oluşturuldu!')),
+            SnackBar(
+              content: Text(
+                '${imagePaths.length} fotoğraflı hızlı not oluşturuldu!',
+              ),
+            ),
           );
         }
       }
@@ -433,73 +461,57 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (source == null) return;
 
-      XFile? videoFile;
-      List<int>? bytes;
-      String? sourcePath;
-      String? fileName;
-      int? fileSize;
-
+      final videos = <VideoItem>[];
       if (source == 'camera') {
-        videoFile = await _picker.pickVideo(source: ImageSource.camera);
-      } else if (source == 'gallery') {
-        videoFile = await _picker.pickVideo(source: ImageSource.gallery);
+        final file = await _picker.pickVideo(source: ImageSource.camera);
+        if (file != null) {
+          final bytes = kIsWeb ? await file.readAsBytes() : null;
+          videos.add(
+            await _storeQuickVideo(
+              name: file.name,
+              sourcePath: kIsWeb ? null : file.path,
+              bytes: bytes,
+              sizeBytes: await file.length(),
+            ),
+          );
+        }
       } else {
         final files = await FilePicker.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: ['mp4', 'mov', 'avi', 'mkv', 'webm'],
+          type: source == 'gallery' ? FileType.video : FileType.custom,
+          allowedExtensions: source == 'file'
+              ? ['mp4', 'mov', 'avi', 'mkv', 'webm', '3gp']
+              : null,
         );
-        if (files.isNotEmpty) {
-          final f = files.first;
-          sourcePath = f.path;
-          if (kIsWeb || sourcePath == null) {
-            bytes = (await f.readAsBytes()).toList();
-          }
-          fileName = f.name;
-          fileSize = await f.length();
-        }
-      }
-
-      String? name = fileName;
-
-      if (videoFile != null) {
-        sourcePath = kIsWeb ? null : videoFile.path;
-        if (kIsWeb) bytes = (await videoFile.readAsBytes()).toList();
-        name = videoFile.name;
-        fileSize = await videoFile.length();
-      }
-
-      if (name != null && (sourcePath != null || bytes != null)) {
-        final now = DateTime.now();
-        final videoId = 'video_${now.microsecondsSinceEpoch}';
-        final extension = name.contains('.') ? name.split('.').last : 'mp4';
-        final storedPath = await NoteFileStorage.importFile(
-          'media/video',
-          extension,
-          videoId,
-          sourcePath: sourcePath,
-          bytes: bytes,
-        );
-        String thumbnailPath = '';
-        if (!kIsWeb) {
-          try {
-            final thumbnailBytes = await VideoThumbnail.thumbnailData(
-              video: storedPath,
-              imageFormat: ImageFormat.jpeg,
-              maxWidth: 480,
-              quality: 72,
-            );
-            if (thumbnailBytes != null && thumbnailBytes.isNotEmpty) {
-              thumbnailPath = await NoteFileStorage.saveAttachment(
-                'media/thumbnails',
-                'jpg',
-                '${videoId}_thumbnail_${DateTime.now().microsecondsSinceEpoch}',
-                thumbnailBytes,
+        for (final file in files) {
+          final knownSize = await file.length();
+          if (kIsWeb && (knownSize ?? 0) > 4 * 1024 * 1024) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Web tarayıcısında video sınırı 4 MB. Büyük videoları Android uygulamasında ekleyin.',
+                  ),
+                ),
               );
             }
-          } catch (error) {
-            debugPrint('Video thumbnail could not be generated: $error');
+            continue;
           }
+          final bytes = kIsWeb || file.path == null
+              ? await file.readAsBytes()
+              : null;
+          videos.add(
+            await _storeQuickVideo(
+              name: file.name,
+              sourcePath: file.path,
+              bytes: bytes,
+              sizeBytes: knownSize ?? bytes?.length ?? 0,
+            ),
+          );
         }
+      }
+
+      if (videos.isNotEmpty) {
+        final now = DateTime.now();
         final dateStr = DateFormat('d MMMM, HH:mm', 'tr_TR').format(now);
         final newNote = Note(
           id: now.millisecondsSinceEpoch.toString(),
@@ -507,21 +519,24 @@ class _HomeScreenState extends State<HomeScreen> {
           content: '',
           createdAt: now,
           updatedAt: now,
-          videos: [
-            VideoItem(
-              id: videoId,
-              name: name,
-              filePath: storedPath,
-              thumbnailFilePath: thumbnailPath,
-              sizeBytes: fileSize ?? bytes?.length ?? 0,
-            ),
-          ],
+          videos: videos,
           colorValue: 0xFFFFCDD2,
         );
         await _insertQuickNote(newNote);
+        for (final video in videos) {
+          unawaited(
+            _generateQuickVideoThumbnail(
+              noteId: newNote.id,
+              videoId: video.id,
+              videoPath: video.filePath,
+            ),
+          );
+        }
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Video notu oluşturuldu!')),
+            SnackBar(
+              content: Text('${videos.length} videolu not oluşturuldu!'),
+            ),
           );
         }
       }
@@ -533,9 +548,88 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<VideoItem> _storeQuickVideo({
+    required String name,
+    required String? sourcePath,
+    required List<int>? bytes,
+    required int sizeBytes,
+  }) async {
+    final videoId =
+        'video_${DateTime.now().microsecondsSinceEpoch}_${name.hashCode}';
+    final extension = name.contains('.') ? name.split('.').last : 'mp4';
+    final storedPath = await NoteFileStorage.importFile(
+      'media/video',
+      extension,
+      videoId,
+      sourcePath: kIsWeb ? null : sourcePath,
+      bytes: bytes,
+    );
+    return VideoItem(
+      id: videoId,
+      name: name,
+      filePath: storedPath,
+      sizeBytes: sizeBytes,
+    );
+  }
+
+  Future<void> _generateQuickVideoThumbnail({
+    required String noteId,
+    required String videoId,
+    required String videoPath,
+  }) async {
+    try {
+      final thumbnailPath = await MediaThumbnailService.createVideoThumbnail(
+        videoPath: videoPath,
+        videoId: videoId,
+      );
+      if (thumbnailPath.isEmpty) return;
+
+      var attached = false;
+      final updated = await NoteStorage.updateNoteById(noteId, (note) {
+        final videoIndex = note.videos.indexWhere(
+          (video) => video.id == videoId,
+        );
+        if (videoIndex != -1) {
+          note.videos[videoIndex].thumbnailFilePath = thumbnailPath;
+          attached = true;
+        }
+      });
+      if (!updated || !attached) {
+        final notes = await NoteStorage.loadNotes();
+        await NoteFileStorage.deleteUnreferenced({
+          thumbnailPath,
+        }, NoteFileStorage.pathsForNotes(notes));
+        return;
+      }
+
+      if (!mounted) return;
+      final noteIndex = _allNotes.indexWhere((note) => note.id == noteId);
+      if (noteIndex == -1) return;
+      setState(() {
+        final videoIndex = _allNotes[noteIndex].videos.indexWhere(
+          (video) => video.id == videoId,
+        );
+        if (videoIndex != -1) {
+          _allNotes[noteIndex].videos[videoIndex].thumbnailFilePath =
+              thumbnailPath;
+        }
+        _applyFilter();
+      });
+    } catch (error) {
+      debugPrint('Quick video thumbnail update failed: $error');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Video eklendi; önizleme görseli kaydedilemedi.'),
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _quickDocumentNote() async {
     try {
-      final file = await FilePicker.pickFile(
+      final files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: [
           'pdf',
@@ -548,31 +642,27 @@ class _HomeScreenState extends State<HomeScreen> {
           'pptx',
         ],
       );
-      if (file != null) {
-        final ext =
-            file.extension ??
-            (file.name.contains('.') ? file.name.split('.').last : 'file');
-        final bytes = kIsWeb || file.path == null
-            ? await file.readAsBytes()
-            : null;
-        final size = (await file.length()) ?? bytes?.length ?? 0;
-        final now = DateTime.now();
-        final documentId = 'doc_${now.microsecondsSinceEpoch}';
-        final isPdf = ext.toLowerCase() == 'pdf';
-        final storedPath = await NoteFileStorage.importFile(
-          isPdf ? 'pdf' : 'documents',
-          ext,
-          documentId,
-          sourcePath: kIsWeb ? null : file.path,
-          bytes: bytes,
-        );
-        final newNote = Note(
-          id: now.millisecondsSinceEpoch.toString(),
-          title: file.name,
-          content: '',
-          createdAt: now,
-          updatedAt: now,
-          documents: [
+      if (files.isNotEmpty) {
+        final documents = <DocumentItem>[];
+        for (final file in files) {
+          final ext =
+              file.extension ??
+              (file.name.contains('.') ? file.name.split('.').last : 'file');
+          final bytes = kIsWeb || file.path == null
+              ? await file.readAsBytes()
+              : null;
+          final size = (await file.length()) ?? bytes?.length ?? 0;
+          final documentId =
+              'doc_${DateTime.now().microsecondsSinceEpoch}_${file.name}';
+          final isPdf = ext.toLowerCase() == 'pdf';
+          final storedPath = await NoteFileStorage.importFile(
+            isPdf ? 'pdf' : 'documents',
+            ext,
+            documentId,
+            sourcePath: kIsWeb ? null : file.path,
+            bytes: bytes,
+          );
+          documents.add(
             DocumentItem(
               id: documentId,
               name: file.name,
@@ -580,13 +670,27 @@ class _HomeScreenState extends State<HomeScreen> {
               sizeBytes: size,
               filePath: storedPath,
             ),
-          ],
+          );
+        }
+
+        final now = DateTime.now();
+        final newNote = Note(
+          id: now.millisecondsSinceEpoch.toString(),
+          title: documents.length == 1
+              ? documents.single.name
+              : '${documents.length} Belgeli Not',
+          content: '',
+          createdAt: now,
+          updatedAt: now,
+          documents: documents,
           colorValue: 0xFFE0F2F1,
         );
         await _insertQuickNote(newNote);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Belge notu oluşturuldu!')),
+            SnackBar(
+              content: Text('${documents.length} belgeli not oluşturuldu!'),
+            ),
           );
         }
       }

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:video_player/video_player.dart';
 
@@ -38,10 +40,10 @@ class VideoListWidget extends StatelessWidget {
     }
   }
 
-  void _openVideoPlayer(BuildContext context, VideoItem video) {
+  void _openVideoPlayer(BuildContext context, int index) {
     showDialog(
       context: context,
-      builder: (ctx) => VideoPlayerDialog(video: video),
+      builder: (ctx) => VideoPlayerDialog(videos: videos, initialIndex: index),
     );
   }
 
@@ -133,11 +135,11 @@ class VideoListWidget extends StatelessWidget {
                 children: [
                   // Oynat butonu
                   InkWell(
-                    onTap: () => _openVideoPlayer(context, video),
+                    onTap: () => _openVideoPlayer(context, index),
                     borderRadius: BorderRadius.circular(12),
                     child: Container(
-                      width: 48,
-                      height: 48,
+                      width: 72,
+                      height: 72,
                       decoration: BoxDecoration(
                         color: Colors.red.shade700,
                         borderRadius: BorderRadius.circular(12),
@@ -166,13 +168,32 @@ class VideoListWidget extends StatelessWidget {
                               color: Colors.white,
                               size: 26,
                             ),
-                          const Center(
-                            child: Icon(
-                              Icons.play_circle_fill_rounded,
-                              color: Colors.white,
-                              size: 28,
+                          if (video.thumbnailFilePath.isNotEmpty)
+                            Positioned(
+                              right: 4,
+                              bottom: 4,
+                              child: Container(
+                                width: 22,
+                                height: 22,
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 17,
+                                ),
+                              ),
+                            )
+                          else
+                            const Center(
+                              child: Icon(
+                                Icons.play_circle_fill_rounded,
+                                color: Colors.white,
+                                size: 28,
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -182,7 +203,7 @@ class VideoListWidget extends StatelessWidget {
                   // Bilgiler
                   Expanded(
                     child: InkWell(
-                      onTap: () => _openVideoPlayer(context, video),
+                      onTap: () => _openVideoPlayer(context, index),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -242,7 +263,7 @@ class VideoListWidget extends StatelessWidget {
                     ),
                     onSelected: (val) {
                       if (val == 'play') {
-                        _openVideoPlayer(context, video);
+                        _openVideoPlayer(context, index);
                       } else if (val == 'open_system') {
                         _openInSystemPlayer(context, video);
                       } else if (val == 'rename') {
@@ -345,8 +366,14 @@ class VideoListWidget extends StatelessWidget {
 
 // ── Gerçek Video Oynatıcı Dialog ─────────────────────────────────────────────
 class VideoPlayerDialog extends StatefulWidget {
-  final VideoItem video;
-  const VideoPlayerDialog({super.key, required this.video});
+  const VideoPlayerDialog({
+    super.key,
+    required this.videos,
+    required this.initialIndex,
+  });
+
+  final List<VideoItem> videos;
+  final int initialIndex;
 
   @override
   State<VideoPlayerDialog> createState() => _VideoPlayerDialogState();
@@ -354,44 +381,57 @@ class VideoPlayerDialog extends StatefulWidget {
 
 class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
   VideoPlayerController? _controller;
+  late int _currentIndex;
+  int _playerGeneration = 0;
   bool _isLoading = true;
+  bool _isSwitchingVideo = false;
+  bool _isFullscreen = false;
   String? _errorMsg;
   String? _cachedFilePath;
   String? _webObjectUrl;
   bool _isMuted = false;
 
+  VideoItem get _currentVideo => widget.videos[_currentIndex];
+
   @override
   void initState() {
     super.initState();
+    _currentIndex = widget.initialIndex;
     _initVideoPlayer();
   }
 
   Future<void> _initVideoPlayer() async {
+    final generation = ++_playerGeneration;
+    VideoPlayerController? controller;
     try {
       if (kIsWeb) {
-        _webObjectUrl = await NoteFileStorage.createObjectUrl(
-          widget.video.filePath,
+        final objectUrl = await NoteFileStorage.createObjectUrl(
+          _currentVideo.filePath,
         );
-        _controller = VideoPlayerController.networkUrl(
-          Uri.parse(_webObjectUrl!),
-        );
-      } else if (widget.video.filePath.isNotEmpty) {
-        final file = File(widget.video.filePath);
+        if (!mounted || generation != _playerGeneration) {
+          NoteFileStorage.releaseObjectUrl(objectUrl);
+          return;
+        }
+        _webObjectUrl = objectUrl;
+        controller = VideoPlayerController.networkUrl(Uri.parse(objectUrl));
+      } else if (_currentVideo.filePath.isNotEmpty) {
+        final file = File(_currentVideo.filePath);
         _cachedFilePath = file.path;
-        _controller = VideoPlayerController.file(file);
+        controller = VideoPlayerController.file(file);
       } else {
         throw StateError('Video dosyasının yerel yolu bulunamadı.');
       }
 
-      await _controller!.initialize();
-      _controller!.addListener(_onControllerUpdate);
-      _controller!.play();
+      _controller = controller;
+      await controller.initialize();
+      if (!mounted || generation != _playerGeneration) return;
 
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      controller.addListener(_onControllerUpdate);
+      await controller.play();
+      if (!mounted || generation != _playerGeneration) return;
+      setState(() => _isLoading = false);
     } catch (e) {
-      if (mounted) {
+      if (mounted && generation == _playerGeneration) {
         setState(() {
           _isLoading = false;
           _errorMsg = 'Video yüklenirken hata oluştu: $e';
@@ -404,12 +444,61 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _showVideoAt(int index) async {
+    if (index < 0 ||
+        index >= widget.videos.length ||
+        index == _currentIndex ||
+        _isSwitchingVideo) {
+      return;
+    }
+
+    _isSwitchingVideo = true;
+    _playerGeneration++;
+    final previousController = _controller;
+    _controller = null;
+    previousController?.removeListener(_onControllerUpdate);
+    await previousController?.dispose();
+    if (_webObjectUrl != null) {
+      NoteFileStorage.releaseObjectUrl(_webObjectUrl!);
+      _webObjectUrl = null;
+    }
+    if (!mounted) return;
+
+    setState(() {
+      _currentIndex = index;
+      _isLoading = true;
+      _errorMsg = null;
+      _cachedFilePath = null;
+      _isMuted = false;
+    });
+
+    try {
+      await _initVideoPlayer();
+    } finally {
+      if (mounted) setState(() => _isSwitchingVideo = false);
+    }
+  }
+
+  Future<void> _toggleFullscreen() async {
+    final enteringFullscreen = !_isFullscreen;
+    await SystemChrome.setEnabledSystemUIMode(
+      enteringFullscreen
+          ? SystemUiMode.immersiveSticky
+          : SystemUiMode.edgeToEdge,
+    );
+    if (mounted) setState(() => _isFullscreen = enteringFullscreen);
+  }
+
   @override
   void dispose() {
+    _playerGeneration++;
     _controller?.removeListener(_onControllerUpdate);
     _controller?.dispose();
     if (_webObjectUrl != null) {
       NoteFileStorage.releaseObjectUrl(_webObjectUrl!);
+    }
+    if (_isFullscreen) {
+      unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     }
     super.dispose();
   }
@@ -426,6 +515,92 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
     }
   }
 
+  Widget _buildVideoSurface(bool isPlaying) {
+    final aspectRatio = _controller!.value.aspectRatio > 0
+        ? _controller!.value.aspectRatio
+        : 16 / 9;
+    return AspectRatio(
+        aspectRatio: aspectRatio,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            VideoPlayer(_controller!),
+            GestureDetector(
+              onTap: () {
+                if (isPlaying) {
+                  _controller!.pause();
+                } else {
+                  _controller!.play();
+                }
+              },
+              child: Container(
+                color: Colors.transparent,
+                child: Center(
+                  child: AnimatedOpacity(
+                    opacity: isPlaying ? 0.0 : 0.8,
+                    duration: const Duration(milliseconds: 200),
+                    child: Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: const BoxDecoration(
+                        color: Colors.black54,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.play_arrow_rounded,
+                        size: 48,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (widget.videos.length > 1) ...[
+              if (_currentIndex > 0)
+                Positioned(
+                  left: 8,
+                  child: _navigationButton(
+                    icon: Icons.chevron_left_rounded,
+                    onPressed: () => _showVideoAt(_currentIndex - 1),
+                  ),
+                ),
+              if (_currentIndex < widget.videos.length - 1)
+                Positioned(
+                  right: 8,
+                  child: _navigationButton(
+                    icon: Icons.chevron_right_rounded,
+                    onPressed: () => _showVideoAt(_currentIndex + 1),
+                  ),
+                ),
+            ],
+          ],
+        ),
+    );
+  }
+
+  void _handleVideoSwipe(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity < -300) {
+      _showVideoAt(_currentIndex + 1);
+    } else if (velocity > 300) {
+      _showVideoAt(_currentIndex - 1);
+    }
+  }
+
+  Widget _navigationButton({
+    required IconData icon,
+    required VoidCallback onPressed,
+  }) {
+    return Material(
+      color: Colors.black54,
+      shape: const CircleBorder(),
+      child: IconButton(
+        icon: Icon(icon, color: Colors.white, size: 32),
+        onPressed: _isSwitchingVideo ? null : onPressed,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasController =
@@ -437,14 +612,66 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
     final duration = hasController
         ? _controller!.value.duration
         : Duration.zero;
+    final videoContent = _isLoading
+        ? const Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(color: Colors.redAccent),
+                SizedBox(height: 12),
+                Text(
+                  'Video yükleniyor...',
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+              ],
+            ),
+          )
+        : _errorMsg != null
+        ? Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.error_outline_rounded,
+                  size: 48,
+                  color: Colors.redAccent,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _errorMsg!,
+                  style: const TextStyle(color: Colors.white70),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                if (!kIsWeb && _cachedFilePath != null)
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.open_in_new_rounded),
+                    label: const Text('Yine de Dış Oynatıcıda Dene'),
+                    onPressed: _openExternal,
+                  ),
+              ],
+            ),
+          )
+        : hasController
+        ? _buildVideoSurface(isPlaying)
+        : const SizedBox.shrink();
+    final videoArea = GestureDetector(
+      onHorizontalDragEnd: _handleVideoSwipe,
+      child: videoContent,
+    );
 
     return Dialog(
       backgroundColor: Colors.black,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      insetPadding: _isFullscreen
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_isFullscreen ? 0 : 16),
+      ),
       clipBehavior: Clip.antiAlias,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: _isFullscreen ? MainAxisSize.max : MainAxisSize.min,
         children: [
           // Başlık Çubuğu
           Container(
@@ -460,7 +687,7 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    widget.video.name,
+                    _currentVideo.name,
                     style: const TextStyle(
                       color: Colors.white,
                       fontWeight: FontWeight.bold,
@@ -481,6 +708,16 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                     onPressed: _openExternal,
                   ),
                 IconButton(
+                  icon: Icon(
+                    _isFullscreen
+                        ? Icons.fullscreen_exit_rounded
+                        : Icons.fullscreen_rounded,
+                    color: Colors.white,
+                  ),
+                  tooltip: _isFullscreen ? 'Tam ekrandan çık' : 'Tam ekran',
+                  onPressed: _toggleFullscreen,
+                ),
+                IconButton(
                   icon: const Icon(Icons.close, color: Colors.white),
                   onPressed: () => Navigator.pop(context),
                 ),
@@ -489,100 +726,17 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
           ),
 
           // Video Alanı
-          if (_isLoading)
-            const SizedBox(
-              height: 250,
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(color: Colors.redAccent),
-                    SizedBox(height: 12),
-                    Text(
-                      'Video yükleniyor...',
-                      style: TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else if (_errorMsg != null)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.error_outline_rounded,
-                    size: 48,
-                    color: Colors.redAccent,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _errorMsg!,
-                    style: const TextStyle(color: Colors.white70),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 16),
-                  if (!kIsWeb && _cachedFilePath != null)
-                    ElevatedButton.icon(
-                      icon: const Icon(Icons.open_in_new_rounded),
-                      label: const Text('Yine de Dış Oynatıcıda Dene'),
-                      onPressed: _openExternal,
-                    ),
-                ],
-              ),
-            )
-          else if (hasController) ...[
+          if (_isFullscreen)
+            Expanded(child: Center(child: videoArea))
+          else
             ConstrainedBox(
               constraints: BoxConstraints(
                 maxHeight: MediaQuery.of(context).size.height * 0.55,
               ),
-              child: AspectRatio(
-                aspectRatio: _controller!.value.aspectRatio > 0
-                    ? _controller!.value.aspectRatio
-                    : 16 / 9,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: [
-                    VideoPlayer(_controller!),
-                    // Ortadaki oynat/duraklat tıklama katmanı
-                    GestureDetector(
-                      onTap: () {
-                        if (isPlaying) {
-                          _controller!.pause();
-                        } else {
-                          _controller!.play();
-                        }
-                      },
-                      child: Container(
-                        color: Colors.transparent,
-                        child: Center(
-                          child: AnimatedOpacity(
-                            opacity: isPlaying ? 0.0 : 0.8,
-                            duration: const Duration(milliseconds: 200),
-                            child: Container(
-                              padding: const EdgeInsets.all(14),
-                              decoration: const BoxDecoration(
-                                color: Colors.black54,
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.play_arrow_rounded,
-                                size: 48,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              child: Center(child: videoArea),
             ),
 
-            // Kontrol Paneli
+          if (hasController)
             Container(
               color: Colors.black87,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -672,6 +826,17 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                       const Spacer(),
 
                       // Süre: 00:15 / 01:23
+                      if (widget.videos.length > 1)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Text(
+                            '${_currentIndex + 1}/${widget.videos.length}',
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                       Text(
                         '${_formatDuration(position)} / ${_formatDuration(duration)}',
                         style: const TextStyle(
@@ -686,7 +851,6 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                 ],
               ),
             ),
-          ],
         ],
       ),
     );

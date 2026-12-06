@@ -1,10 +1,12 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:ym_video_thumbnail/ym_video_thumbnail.dart';
+import 'package:flutter/services.dart';
 
 import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
@@ -19,11 +21,17 @@ import '../../../../widgets/location_picker_widget.dart';
 import '../../../../widgets/note_file_image.dart';
 import '../../../../services/ai_service.dart';
 import '../../../../services/alarm_service.dart';
+import '../../../../services/media_thumbnail_service.dart';
 
 class NoteEditScreen extends StatefulWidget {
   final Note? note;
+  final List<Note> navigationNotes;
 
-  const NoteEditScreen({super.key, this.note});
+  const NoteEditScreen({
+    super.key,
+    this.note,
+    this.navigationNotes = const [],
+  });
 
   @override
   State<NoteEditScreen> createState() => _NoteEditScreenState();
@@ -38,6 +46,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   final List<AudioItem> _audios = [];
   final List<DocumentItem> _documents = [];
   final List<VideoItem> _videos = [];
+  final List<Future<void>> _pendingVideoThumbnailTasks = [];
 
   late int _selectedColor;
   late String _selectedFont;
@@ -45,6 +54,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   String? _coverThumbnailPath;
   DateTime? _reminderDateTime;
   bool _isSaving = false;
+  bool _isNavigatingNotes = false;
   bool _isExiting = false;
   bool _showBackButton = false;
   String? _aiVisualSummary;
@@ -112,40 +122,54 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     return false;
   }
 
-  Future<String> _createVideoThumbnail(String videoPath, String videoId) async {
-    if (kIsWeb || videoPath.isEmpty) return '';
-    try {
-      final bytes = await VideoThumbnail.thumbnailData(
-        video: videoPath,
-        imageFormat: ImageFormat.jpeg,
-        maxWidth: 480,
-        quality: 72,
+  Future<void> _regenerateVideoThumbnail(int index) async {
+    final video = _videos[index];
+    final task = _generateVideoThumbnail(video.id);
+    _pendingVideoThumbnailTasks.add(task);
+    await task;
+    if (!mounted) return;
+    if (video.thumbnailFilePath.isEmpty) {
+      _showError(
+        'Bu videonun önizlemesi oluşturulamadı. Video kullanılabilir.',
       );
-      if (bytes == null || bytes.isEmpty) return '';
-      return await NoteFileStorage.saveAttachment(
-        'media/thumbnails',
-        'jpg',
-        '${videoId}_thumbnail_${DateTime.now().microsecondsSinceEpoch}',
-        bytes,
-      );
-    } catch (error) {
-      debugPrint('Video thumbnail could not be generated: $error');
-      return '';
     }
   }
 
-  Future<void> _regenerateVideoThumbnail(int index) async {
-    final video = _videos[index];
-    final path = await _createVideoThumbnail(video.filePath, video.id);
-    if (!mounted) return;
-    if (path.isEmpty) {
-      _showError('Bu videonun önizlemesi oluşturulamadı. Video kullanılabilir.');
+  void _generateVideoThumbnailInBackground(String videoId) {
+    _pendingVideoThumbnailTasks.add(_generateVideoThumbnail(videoId));
+  }
+
+  Future<void> _generateVideoThumbnail(String videoId) async {
+    final videoIndex = _videos.indexWhere((video) => video.id == videoId);
+    if (videoIndex == -1) return;
+    final video = _videos[videoIndex];
+    final path = await MediaThumbnailService.createVideoThumbnail(
+      videoPath: video.filePath,
+      videoId: video.id,
+    );
+    if (path.isEmpty) return;
+
+    final currentIndex = _videos.indexWhere((item) => item.id == videoId);
+    if (!mounted || currentIndex == -1) {
+      await _deleteUnreferencedThumbnail(path);
       return;
     }
+
     setState(() {
-      video.thumbnailFilePath = path;
+      _videos[currentIndex].thumbnailFilePath = path;
       _coverThumbnailPath ??= path;
     });
+  }
+
+  Future<void> _deleteUnreferencedThumbnail(String path) async {
+    try {
+      final notes = await NoteStorage.loadNotes();
+      await NoteFileStorage.deleteUnreferenced({
+        path,
+      }, NoteFileStorage.pathsForNotes(notes));
+    } catch (error) {
+      debugPrint('Unused video thumbnail could not be removed: $error');
+    }
   }
 
   void _syncOriginalMediaSnapshots() {
@@ -166,8 +190,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     if (_videoRefsChanged()) return true;
     if (widget.note != null) {
       for (final video in _videos) {
-        final originals = widget.note!.videos
-            .where((item) => item.id == video.id);
+        final originals = widget.note!.videos.where(
+          (item) => item.id == video.id,
+        );
         if (originals.isNotEmpty &&
             originals.first.thumbnailFilePath != video.thumbnailFilePath) {
           return true;
@@ -244,7 +269,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final preferences = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      _showBackButton = preferences.getBool('show_note_editor_back_button') ?? false;
+      _showBackButton =
+          preferences.getBool('show_note_editor_back_button') ?? false;
     });
   }
 
@@ -384,7 +410,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         for (final file in files) {
           final audioId =
               'audio_${DateTime.now().microsecondsSinceEpoch}_${file.name}';
-          final extension = file.extension ??
+          final extension =
+              file.extension ??
               (file.name.contains('.') ? file.name.split('.').last : 'm4a');
           final filePath = await NoteFileStorage.importFile(
             'media/audio',
@@ -640,14 +667,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   // ──────────────────────────────────────────────────────────────────────────
   // VİDEO İŞLEMLERİ
   // ──────────────────────────────────────────────────────────────────────────
-  Future<void> _pickVideoFromGallery() async {
-    try {
-      final file = await _picker.pickVideo(source: ImageSource.gallery);
-      if (file != null) await _addVideoFile(file.path, file.name);
-    } catch (e) {
-      if (mounted) _showError('Video seçilirken hata: $e');
-    }
-  }
+  Future<void> _pickVideoFromGallery() => _pickVideoFiles(fromGallery: true);
 
   Future<void> _pickVideoFromCamera() async {
     try {
@@ -658,17 +678,19 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     }
   }
 
-  Future<void> _pickVideoFromFiles() async {
+  Future<void> _pickVideoFromFiles() => _pickVideoFiles(fromGallery: false);
+
+  Future<void> _pickVideoFiles({required bool fromGallery}) async {
     try {
       final files = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['mp4', 'mov', 'avi', 'mkv', 'webm', '3gp'],
+        type: fromGallery ? FileType.video : FileType.custom,
+        allowedExtensions: fromGallery
+            ? null
+            : ['mp4', 'mov', 'avi', 'mkv', 'webm', '3gp'],
       );
       if (files.isNotEmpty) {
         for (final f in files) {
-          final bytes = kIsWeb || f.path == null
-              ? await f.readAsBytes()
-              : null;
+          final bytes = kIsWeb || f.path == null ? await f.readAsBytes() : null;
           final size = (await f.length()) ?? bytes?.length ?? 0;
           if (kIsWeb && size > 4 * 1024 * 1024) {
             if (mounted) {
@@ -680,7 +702,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           }
           final videoId =
               'video_${DateTime.now().microsecondsSinceEpoch}_${f.name}';
-          final extension = f.extension ??
+          final extension =
+              f.extension ??
               (f.name.contains('.') ? f.name.split('.').last : 'mp4');
           final filePath = await NoteFileStorage.importFile(
             'media/video',
@@ -699,6 +722,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
               ),
             );
           });
+          _generateVideoThumbnailInBackground(videoId);
         }
       }
     } catch (e) {
@@ -719,7 +743,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         sourcePath: kIsWeb ? null : path,
         bytes: bytes,
       );
-      final thumbnailPath = await _createVideoThumbnail(filePath, videoId);
       final size = await file.length();
       setState(() {
         _videos.add(
@@ -727,11 +750,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             id: videoId,
             name: name,
             filePath: filePath,
-            thumbnailFilePath: thumbnailPath,
             sizeBytes: size,
           ),
         );
       });
+      _generateVideoThumbnailInBackground(videoId);
     } catch (e) {
       if (mounted) _showError('Video eklenirken hata: $e');
     }
@@ -813,11 +836,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             ),
             itemBuilder: (context, index) {
               final path = candidates[index];
-              final isSelected = path == _coverThumbnailPath ||
+              final isSelected =
+                  path == _coverThumbnailPath ||
                   (_coverThumbnailPath == null &&
-                      path == (_imagesFilePaths.isNotEmpty
-                          ? _imagesFilePaths.first
-                          : candidates.first));
+                      path ==
+                          (_imagesFilePaths.isNotEmpty
+                              ? _imagesFilePaths.first
+                              : candidates.first));
               return InkWell(
                 onTap: () => Navigator.pop(dialogContext, path),
                 child: Stack(
@@ -957,109 +982,131 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   // ──────────────────────────────────────────────────────────────────────────
   // FOTOĞRAF TAM EKRAN
   // ──────────────────────────────────────────────────────────────────────────
-  void _openFullScreenImage(int initialIndex) {
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        int currentIndex = initialIndex;
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return Dialog(
+  Future<void> _openFullScreenImage(int initialIndex) async {
+    final pageController = PageController(initialPage: initialIndex);
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    try {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          var currentIndex = initialIndex;
+          return StatefulBuilder(
+            builder: (context, setDialogState) => Dialog(
               backgroundColor: Colors.black.withValues(alpha: 0.95),
               insetPadding: EdgeInsets.zero,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  InteractiveViewer(
-                    minScale: 0.8,
-                    maxScale: 4.0,
-                    child: NoteFileImage(
-                      path: _imagesFilePaths[currentIndex],
-                      fit: BoxFit.contain,
-                      width: double.infinity,
-                      height: double.infinity,
-                    ),
-                  ),
-                  Positioned(
-                    top: 20,
-                    right: 20,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: const Icon(
-                            Icons.drive_file_move_outlined,
-                            color: Colors.white,
-                            size: 26,
-                          ),
-                          tooltip: 'Başka Nota Kopyala / Taşı',
-                          onPressed: () {
-                            Navigator.pop(ctx);
-                            _transferImage(currentIndex);
-                          },
-                        ),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.close,
-                            color: Colors.white,
-                            size: 28,
-                          ),
-                          onPressed: () => Navigator.pop(ctx),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Positioned(
-                    top: 30,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 6,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.black54,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        '${currentIndex + 1} / $_imageCount',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
+              child: SizedBox.expand(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    PageView.builder(
+                      controller: pageController,
+                      itemCount: _imageCount,
+                      onPageChanged: (index) {
+                        setDialogState(() => currentIndex = index);
+                      },
+                      itemBuilder: (context, index) => InteractiveViewer(
+                        key: ValueKey(_imagesFilePaths[index]),
+                        minScale: 1,
+                        maxScale: 4,
+                        child: NoteFileImage(
+                          path: _imagesFilePaths[index],
+                          fit: BoxFit.contain,
+                          width: double.infinity,
+                          height: double.infinity,
                         ),
                       ),
                     ),
-                  ),
-                  if (currentIndex > 0)
                     Positioned(
-                      left: 10,
-                      child: IconButton(
-                        icon: const Icon(
-                          Icons.chevron_left,
-                          color: Colors.white,
-                          size: 40,
-                        ),
-                        onPressed: () => setDialogState(() => currentIndex--),
+                      top: 20,
+                      right: 20,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(
+                              Icons.drive_file_move_outlined,
+                              color: Colors.white,
+                              size: 26,
+                            ),
+                            tooltip: 'Başka Nota Kopyala / Taşı',
+                            onPressed: () {
+                              Navigator.pop(dialogContext);
+                              _transferImage(currentIndex);
+                            },
+                          ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.close,
+                              color: Colors.white,
+                              size: 28,
+                            ),
+                            onPressed: () => Navigator.pop(dialogContext),
+                          ),
+                        ],
                       ),
                     ),
-                  if (currentIndex < _imageCount - 1)
                     Positioned(
-                      right: 10,
-                      child: IconButton(
-                        icon: const Icon(
-                          Icons.chevron_right,
-                          color: Colors.white,
-                          size: 40,
+                      top: 30,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
                         ),
-                        onPressed: () => setDialogState(() => currentIndex++),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          '${currentIndex + 1} / $_imageCount',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
                     ),
-                ],
+                    if (currentIndex > 0)
+                      Positioned(
+                        left: 10,
+                        child: IconButton(
+                          icon: const Icon(
+                            Icons.chevron_left,
+                            color: Colors.white,
+                            size: 40,
+                          ),
+                          onPressed: () => pageController.previousPage(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOut,
+                          ),
+                        ),
+                      ),
+                    if (currentIndex < _imageCount - 1)
+                      Positioned(
+                        right: 10,
+                        child: IconButton(
+                          icon: const Icon(
+                            Icons.chevron_right,
+                            color: Colors.white,
+                            size: 40,
+                          ),
+                          onPressed: () => pageController.nextPage(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOut,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            );
-          },
-        );
-      },
-    );
+            ),
+          );
+        },
+      );
+    } finally {
+      pageController.dispose();
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -1205,10 +1252,48 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         });
   }
 
+  Future<void> _navigateToAdjacentNote(double velocity) async {
+    if (_isSaving ||
+        _isNavigatingNotes ||
+        widget.note == null ||
+        widget.navigationNotes.length < 2) {
+      return;
+    }
+
+    final currentIndex = widget.navigationNotes.indexWhere(
+      (note) => note.id == widget.note!.id,
+    );
+    if (currentIndex == -1) return;
+
+    final nextIndex = currentIndex + (velocity < 0 ? 1 : -1);
+    if (nextIndex < 0 || nextIndex >= widget.navigationNotes.length) return;
+
+    _isNavigatingNotes = true;
+    try {
+      await _saveNote(nextNoteId: widget.navigationNotes[nextIndex].id);
+    } catch (error) {
+      debugPrint('Could not navigate to adjacent note: $error');
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+          _isNavigatingNotes = false;
+        });
+        _showError('Not kaydedilemediği için geçiş yapılamadı.');
+      }
+    }
+  }
+
+  void _handleNoteSwipe(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity.abs() > 350) {
+      _navigateToAdjacentNote(velocity);
+    }
+  }
+
   // ──────────────────────────────────────────────────────────────────────────
   // KAYDET — sadece değişiklik varsa updatedAt güncellenir
   // ──────────────────────────────────────────────────────────────────────────
-  Future<void> _saveNote() async {
+  Future<void> _saveNote({String? nextNoteId}) async {
     final title = _titleController.text.trim();
     final content = _contentController.text.trim();
 
@@ -1218,12 +1303,17 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         _audios.isEmpty &&
         _documents.isEmpty &&
         _videos.isEmpty) {
+      if (nextNoteId != null && mounted) {
+        setState(() => _isNavigatingNotes = false);
+      }
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: Text('Boş not kaydedilemez!')));
       return;
     }
 
     setState(() => _isSaving = true);
+    await Future.wait(_pendingVideoThumbnailTasks);
+    if (!mounted) return;
 
     final now = DateTime.now();
     final changed = _hasChanges;
@@ -1283,6 +1373,42 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     } else if (_reminderDateTime == null &&
         widget.note?.reminderDateTime != null) {
       await AlarmService.cancelAlarm(noteToSave.id);
+    }
+
+    if (!mounted) return;
+
+    if (nextNoteId != null) {
+      final targetIndex = freshNotes.indexWhere(
+        (note) => note.id == nextNoteId,
+      );
+      if (targetIndex == -1) {
+        setState(() {
+          _isSaving = false;
+          _isNavigatingNotes = false;
+        });
+        _showError('Geçilecek not bulunamadı.');
+        return;
+      }
+
+      final navigationNotes = List<Note>.from(widget.navigationNotes);
+      final currentNavigationIndex = navigationNotes.indexWhere(
+        (note) => note.id == noteToSave.id,
+      );
+      if (currentNavigationIndex != -1) {
+        navigationNotes[currentNavigationIndex] = noteToSave;
+      }
+      unawaited(
+        Navigator.pushReplacement<Note, Note>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => NoteEditScreen(
+              note: freshNotes[targetIndex],
+              navigationNotes: navigationNotes,
+            ),
+          ),
+        ),
+      );
+      return;
     }
 
     if (mounted) {
@@ -1648,14 +1774,20 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             children: [
               // Ana içerik
               Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20.0,
-                    vertical: 12.0,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragEnd:
+                      widget.note != null && widget.navigationNotes.length > 1
+                      ? _handleNoteSwipe
+                      : null,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20.0,
+                      vertical: 12.0,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                       // ── Fotoğraf Şeridi ──
                       if (_imageCount > 0) ...[
                         SizedBox(
@@ -1959,6 +2091,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                   ),
                 ),
               ),
+            ),
 
               // ── Alt Araç Çubuğu: Font + Renk ──
               Container(
