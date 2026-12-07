@@ -307,12 +307,22 @@ class Note {
   DateTime updatedAt;
   List<String> imagesFilePaths;
   String? coverThumbnailPath;
+  String? backgroundImagePath;
+  double backgroundImageOpacity;
+  String backgroundImageFit;
+  String backgroundImageAlignment;
+  bool hasCustomBackgroundAppearance;
+  double bottomBarOpacity;
+  double bottomBarShadow;
+  int? bottomBarColorValue;
   List<AudioItem> audios;
   List<DocumentItem> documents;
   List<VideoItem> videos;
   int colorValue;
   String fontFamily;
   int? pageTextColorValue;
+  int? textSectionsHeaderColorValue;
+  double textSectionsHeaderFontSize;
   bool isPinned;
   bool isArchived;
   int orderIndex;
@@ -333,12 +343,22 @@ class Note {
     required this.updatedAt,
     List<String>? imagesFilePaths,
     this.coverThumbnailPath,
+    this.backgroundImagePath,
+    this.backgroundImageOpacity = 0.18,
+    this.backgroundImageFit = 'cover',
+    this.backgroundImageAlignment = 'center',
+    this.hasCustomBackgroundAppearance = false,
+    this.bottomBarOpacity = 0.94,
+    this.bottomBarShadow = 0.18,
+    this.bottomBarColorValue,
     List<AudioItem>? audios,
     List<DocumentItem>? documents,
     List<VideoItem>? videos,
     this.colorValue = 0xFFFFFFFF,
     this.fontFamily = 'default',
     this.pageTextColorValue,
+    this.textSectionsHeaderColorValue,
+    this.textSectionsHeaderFontSize = 16,
     this.isPinned = false,
     this.isArchived = false,
     this.orderIndex = 0,
@@ -416,6 +436,14 @@ class Note {
     'updatedAt': updatedAt.toIso8601String(),
     'imagesFilePaths': imagesFilePaths,
     'coverThumbnailPath': coverThumbnailPath,
+    'backgroundImagePath': backgroundImagePath,
+    'backgroundImageOpacity': backgroundImageOpacity,
+    'backgroundImageFit': backgroundImageFit,
+    'backgroundImageAlignment': backgroundImageAlignment,
+    'hasCustomBackgroundAppearance': hasCustomBackgroundAppearance,
+    'bottomBarOpacity': bottomBarOpacity,
+    'bottomBarShadow': bottomBarShadow,
+    'bottomBarColorValue': bottomBarColorValue,
     'audios': audios.map((a) => a.toMap()).toList(),
     'documents': documents.map((d) => d.toMap()).toList(),
     'videos': videos.map((v) => v.toMap()).toList(),
@@ -423,6 +451,8 @@ class Note {
     'colorValue': colorValue,
     'fontFamily': fontFamily,
     'pageTextColorValue': pageTextColorValue,
+    'textSectionsHeaderColorValue': textSectionsHeaderColorValue,
+    'textSectionsHeaderFontSize': textSectionsHeaderFontSize,
     'isPinned': isPinned,
     'isArchived': isArchived,
     'orderIndex': orderIndex,
@@ -504,6 +534,17 @@ class Note {
       updatedAt: DateTime.tryParse(map['updatedAt'] ?? '') ?? DateTime.now(),
       imagesFilePaths: imagePaths,
       coverThumbnailPath: map['coverThumbnailPath'] as String?,
+      backgroundImagePath: map['backgroundImagePath'] as String?,
+      backgroundImageOpacity:
+          (map['backgroundImageOpacity'] as num?)?.toDouble() ?? 0.18,
+      backgroundImageFit: map['backgroundImageFit'] as String? ?? 'cover',
+      backgroundImageAlignment:
+          map['backgroundImageAlignment'] as String? ?? 'center',
+      hasCustomBackgroundAppearance:
+          map['hasCustomBackgroundAppearance'] as bool? ?? false,
+      bottomBarOpacity: (map['bottomBarOpacity'] as num?)?.toDouble() ?? 0.94,
+      bottomBarShadow: (map['bottomBarShadow'] as num?)?.toDouble() ?? 0.18,
+      bottomBarColorValue: (map['bottomBarColorValue'] as num?)?.toInt(),
       audios: audios,
       documents: docs,
       videos: videos,
@@ -511,6 +552,10 @@ class Note {
       colorValue: map['colorValue'] ?? 0xFFFFFFFF,
       fontFamily: noteFontFamily,
       pageTextColorValue: (map['pageTextColorValue'] as num?)?.toInt(),
+      textSectionsHeaderColorValue:
+          (map['textSectionsHeaderColorValue'] as num?)?.toInt(),
+      textSectionsHeaderFontSize:
+          (map['textSectionsHeaderFontSize'] as num?)?.toDouble() ?? 16,
       isPinned: map['isPinned'] ?? false,
       isArchived: map['isArchived'] ?? false,
       orderIndex: map['orderIndex'] ?? 0,

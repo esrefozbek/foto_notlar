@@ -1,8 +1,27 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
+import 'package:google_fonts/google_fonts_lite.dart';
 
 import '../models/note.dart';
+import '../services/app_background_service.dart';
 import 'note_file_image.dart';
+
+TextStyle _noteFontStyle(String family, {required TextStyle base}) {
+  switch (family) {
+    case 'default':
+      return base;
+    case 'serif':
+      return base.copyWith(fontFamily: 'Georgia');
+    case 'monospace':
+      return base.copyWith(fontFamily: 'RobotoMono');
+    case 'cursive':
+      return base.copyWith(fontFamily: 'DancingScript');
+    case 'rounded':
+      return GoogleFontsLite.getFont('Nunito', textStyle: base);
+    default:
+      return GoogleFontsLite.getFont(family, textStyle: base);
+  }
+}
 
 /// Not listesinde ve ızgara görünümünde kullanılan kart widget'ı.
 ///
@@ -14,16 +33,28 @@ class NoteCard extends StatelessWidget {
     required this.onArchive,
     required this.onLongPress,
     this.isCompact = false,
+    this.equalCompactHeight = false,
   });
 
   final Note note;
   final bool isCompact;
+  final bool equalCompactHeight;
   final VoidCallback onTap;
   final VoidCallback onArchive;
   final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
+    final backgroundPath =
+        note.backgroundImagePath ?? AppBackgroundService.cachedHomePath;
+    final backgroundSettings = note.hasCustomBackgroundAppearance
+        ? BackgroundDisplaySettings(
+            opacity: note.backgroundImageOpacity,
+            fit: note.backgroundImageFit,
+            alignment: note.backgroundImageAlignment,
+          )
+        : AppBackgroundService.cachedHomeDisplaySettings ??
+              const BackgroundDisplaySettings();
     final colorScheme = Theme.of(context).colorScheme;
     final hasCustomNoteColor = note.colorValue != 0xFFFFFFFF;
     final cardColor = hasCustomNoteColor
@@ -59,19 +90,45 @@ class NoteCard extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: isCompact
-              ? _CompactLayout(
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              if (backgroundPath != null)
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: backgroundSettings.opacity,
+                    child: NoteFileImage(
+                      path: backgroundPath,
+                      fit: switch (backgroundSettings.fit) {
+                        'contain' => BoxFit.contain,
+                        'fill' => BoxFit.fill,
+                        _ => BoxFit.cover,
+                      },
+                      alignment: switch (backgroundSettings.alignment) {
+                        'top' => Alignment.topCenter,
+                        'bottom' => Alignment.bottomCenter,
+                        _ => Alignment.center,
+                      },
+                    ),
+                  ),
+                ),
+              if (isCompact)
+                _CompactLayout(
                   note: note,
                   textColor: textColor,
                   secondaryTextColor: secondaryTextColor,
                   onArchive: onArchive,
+                  equalHeight: equalCompactHeight,
                 )
-              : _GridLayout(
+              else
+                _GridLayout(
                   note: note,
                   textColor: textColor,
                   secondaryTextColor: secondaryTextColor,
                   onArchive: onArchive,
                 ),
+            ],
+          ),
         ),
       ),
     );
@@ -86,17 +143,19 @@ class _CompactLayout extends StatelessWidget {
     required this.textColor,
     required this.secondaryTextColor,
     required this.onArchive,
+    required this.equalHeight,
   });
 
   final Note note;
   final Color textColor;
   final Color secondaryTextColor;
   final VoidCallback onArchive;
+  final bool equalHeight;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (note.coverPath != null) _ThumbnailBox(note: note),
         Expanded(
@@ -113,14 +172,16 @@ class _CompactLayout extends StatelessWidget {
                     note.hasReminder ||
                     note.hasAiIndex) ...[
                   const SizedBox(height: 4),
-                  _BadgeRow(note: note),
+                  _BadgeRow(note: note, singleLine: equalHeight),
                 ],
                 const SizedBox(height: 4),
-                Text(
-                  note.content,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 13, color: secondaryTextColor),
+                _MarkdownSnippet(
+                  data: note.content,
+                  maxLines: equalHeight ? 1 : 2,
+                  style: _noteFontStyle(
+                    note.fontFamily,
+                    base: TextStyle(fontSize: 13, color: secondaryTextColor),
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Row(
@@ -145,6 +206,9 @@ class _CompactLayout extends StatelessWidget {
         ),
       ],
     );
+    return equalHeight
+        ? SizedBox(height: 120, child: row)
+        : IntrinsicHeight(child: row);
   }
 }
 
@@ -253,11 +317,13 @@ class _GridLayout extends StatelessWidget {
                 ],
                 const SizedBox(height: 4),
                 Expanded(
-                  child: Text(
-                    note.content,
+                  child: _MarkdownSnippet(
+                    data: note.content,
                     maxLines: note.coverPath != null ? 2 : 4,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: secondaryTextColor),
+                    style: _noteFontStyle(
+                      note.fontFamily,
+                      base: TextStyle(fontSize: 13, color: secondaryTextColor),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -285,6 +351,95 @@ class _GridLayout extends StatelessWidget {
 
 // ── Küçük yardımcı widget'lar ────────────────────────────────────────────────
 
+/// Kartlarda Markdown işaretlerini gizleyip kısa, biçimlendirilmiş bir özet gösterir.
+class _MarkdownSnippet extends StatelessWidget {
+  const _MarkdownSnippet({
+    required this.data,
+    required this.maxLines,
+    required this.style,
+  });
+
+  final String data;
+  final int maxLines;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final normalized = data
+        .replaceAllMapped(
+          RegExp(r'^\s{0,3}#{1,6}\s+', multiLine: true),
+          (_) => '',
+        )
+        .replaceAllMapped(RegExp(r'^\s*>\s?', multiLine: true), (_) => '')
+        .replaceAllMapped(RegExp(r'^\s*[-*+]\s+', multiLine: true), (_) => '• ')
+        .replaceAllMapped(
+          RegExp(r'\[([^\]]+)\]\([^)]+\)'),
+          (match) => match.group(1) ?? '',
+        );
+    final spans = <TextSpan>[];
+    final markdownPattern = RegExp(
+      r'(\*\*\*.+?\*\*\*|\*\*.+?\*\*|~~.+?~~|`[^`]+`|\*[^*]+\*)',
+      dotAll: true,
+    );
+    var cursor = 0;
+    for (final match in markdownPattern.allMatches(normalized)) {
+      if (match.start > cursor) {
+        spans.add(TextSpan(text: normalized.substring(cursor, match.start)));
+      }
+      final token = match.group(0)!;
+      if (token.startsWith('***') && token.endsWith('***')) {
+        spans.add(
+          TextSpan(
+            text: token.substring(3, token.length - 3),
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        );
+      } else if (token.startsWith('**') && token.endsWith('**')) {
+        spans.add(
+          TextSpan(
+            text: token.substring(2, token.length - 2),
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        );
+      } else if (token.startsWith('~~')) {
+        spans.add(
+          TextSpan(
+            text: token.substring(2, token.length - 2),
+            style: const TextStyle(decoration: TextDecoration.lineThrough),
+          ),
+        );
+      } else if (token.startsWith('`')) {
+        spans.add(
+          TextSpan(
+            text: token.substring(1, token.length - 1),
+            style: const TextStyle(fontFamily: 'monospace'),
+          ),
+        );
+      } else {
+        spans.add(
+          TextSpan(
+            text: token.substring(1, token.length - 1),
+            style: const TextStyle(fontStyle: FontStyle.italic),
+          ),
+        );
+      }
+      cursor = match.end;
+    }
+    if (cursor < normalized.length) {
+      spans.add(TextSpan(text: normalized.substring(cursor)));
+    }
+
+    return Text.rich(
+      TextSpan(style: style, children: spans),
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+}
+
 /// Listte thumbnail; birden fazla foto varsa "+N" rozeti gösterir.
 class _ThumbnailBox extends StatelessWidget {
   const _ThumbnailBox({required this.note});
@@ -295,7 +450,6 @@ class _ThumbnailBox extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       width: 100,
-      height: 100,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -340,6 +494,17 @@ class _TitleRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final titleColor = note.pageTextColorValue == null
+        ? textColor
+        : Color(note.pageTextColorValue!);
+    final titleStyle = _noteFontStyle(
+      note.fontFamily,
+      base: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.bold,
+        color: titleColor,
+      ),
+    );
     final showPin = hidePinWhenImagePresent
         ? (note.isPinned && note.coverPath == null)
         : note.isPinned;
@@ -357,13 +522,12 @@ class _TitleRow extends StatelessWidget {
         Expanded(
           child: Text(
             note.title,
+            key: ValueKey(
+              'note-title-${note.id}-${note.fontFamily}-${note.pageTextColorValue}',
+            ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: textColor,
-            ),
+            style: titleStyle,
           ),
         ),
       ],
@@ -373,57 +537,64 @@ class _TitleRow extends StatelessWidget {
 
 /// Medya ve AI rozet satırı.
 class _BadgeRow extends StatelessWidget {
-  const _BadgeRow({required this.note});
+  const _BadgeRow({required this.note, this.singleLine = false});
 
   final Note note;
+  final bool singleLine;
 
   @override
   Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 4,
-      runSpacing: 2,
-      children: [
-        if (note.hasAudio)
-          _Badge(
-            icon: Icons.graphic_eq_rounded,
-            label: '${note.audios.length} Ses',
-            color: Colors.purple,
-          ),
-        if (note.hasDocuments)
-          _Badge(
-            icon: Icons.attach_file_rounded,
-            label: '${note.documents.length} Belge',
-            color: Colors.blue,
-          ),
-        if (note.hasVideos)
-          _Badge(
-            icon: Icons.videocam_rounded,
-            label: '${note.videos.length} Video',
-            color: Colors.red,
-          ),
-        if (note.hasLocation)
-          const _Badge(
-            icon: Icons.location_on_rounded,
-            label: 'Konum',
-            color: Colors.green,
-          ),
-        if (note.hasReminder)
-          _Badge(
-            icon: Icons.alarm_rounded,
-            label: DateFormat(
-              'd MMM HH:mm',
-              'tr_TR',
-            ).format(note.reminderDateTime!),
-            color: note.isReminderExpired ? Colors.grey : Colors.amber,
-          ),
-        if (note.hasAiIndex)
-          const _Badge(
-            icon: Icons.auto_awesome_rounded,
-            label: 'AI',
-            color: Colors.teal,
-          ),
-      ],
-    );
+    final badges = <Widget>[
+      if (note.hasAudio)
+        _Badge(
+          icon: Icons.graphic_eq_rounded,
+          label: '${note.audios.length} Ses',
+          color: Colors.purple,
+        ),
+      if (note.hasDocuments)
+        _Badge(
+          icon: Icons.attach_file_rounded,
+          label: '${note.documents.length} Belge',
+          color: Colors.blue,
+        ),
+      if (note.hasVideos)
+        _Badge(
+          icon: Icons.videocam_rounded,
+          label: '${note.videos.length} Video',
+          color: Colors.red,
+        ),
+      if (note.hasLocation)
+        const _Badge(
+          icon: Icons.location_on_rounded,
+          label: 'Konum',
+          color: Colors.green,
+        ),
+      if (note.hasReminder)
+        _Badge(
+          icon: Icons.alarm_rounded,
+          label: DateFormat(
+            'd MMM HH:mm',
+            'tr_TR',
+          ).format(note.reminderDateTime!),
+          color: note.isReminderExpired ? Colors.grey : Colors.amber,
+        ),
+      if (note.hasAiIndex)
+        const _Badge(
+          icon: Icons.auto_awesome_rounded,
+          label: 'AI',
+          color: Colors.teal,
+        ),
+    ];
+    if (singleLine) {
+      return SizedBox(
+        height: 16,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(children: badges),
+        ),
+      );
+    }
+    return Wrap(spacing: 4, runSpacing: 2, children: badges);
   }
 }
 

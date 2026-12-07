@@ -274,6 +274,8 @@ class NoteFileStorage {
       for (final note in notes) ...[
         if (note.contentFilePath.isNotEmpty) note.contentFilePath,
         ...note.imagesFilePaths,
+        if (note.backgroundImagePath?.isNotEmpty ?? false)
+          note.backgroundImagePath!,
         ...note.audios.map((item) => item.filePath),
         ...note.documents.map((item) => item.filePath),
         ...note.videos.map((item) => item.filePath),
@@ -286,6 +288,8 @@ class NoteFileStorage {
     return {
       for (final note in notes) ...[
         ...note.imagesFilePaths,
+        if (note.backgroundImagePath?.isNotEmpty ?? false)
+          note.backgroundImagePath!,
         ...note.audios.map((item) => item.filePath),
         ...note.documents.map((item) => item.filePath),
         ...note.videos.map((item) => item.filePath),
@@ -309,7 +313,7 @@ class NoteFileStorage {
     }
 
     final documents = await _documentsDirectory();
-    final managedRoots = ['text', 'media', 'pdf', 'documents']
+    final managedRoots = ['text', 'media', 'pdf', 'documents', 'app_settings']
         .map(
           (folder) =>
               '${documents.path}${Platform.pathSeparator}$folder'

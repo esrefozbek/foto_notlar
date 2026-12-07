@@ -121,7 +121,17 @@ class _SearchAppearanceDialogState extends State<SearchAppearanceDialog> {
                   final label = isDefault ? 'Varsayılan' : family;
                   return ListTile(
                     dense: true,
-                    title: Text(label),
+                    title: Text(
+                      label,
+                      style: isDefault
+                          ? Theme.of(context).textTheme.titleMedium
+                          : GoogleFontsLite.getFont(
+                              family,
+                              textStyle: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium,
+                            ),
+                    ),
                     trailing: _fontFamily == family
                         ? Icon(
                             Icons.check_circle_rounded,

@@ -10,12 +10,14 @@ class NoteFileImage extends StatefulWidget {
     super.key,
     required this.path,
     required this.fit,
+    this.alignment = Alignment.center,
     this.width,
     this.height,
   });
 
   final String path;
   final BoxFit fit;
+  final Alignment alignment;
   final double? width;
   final double? height;
 
@@ -46,6 +48,7 @@ class _NoteFileImageState extends State<NoteFileImage> {
       return Image.file(
         File(widget.path),
         fit: widget.fit,
+        alignment: widget.alignment,
         width: widget.width,
         height: widget.height,
       );
@@ -62,6 +65,7 @@ class _NoteFileImageState extends State<NoteFileImage> {
         return Image.memory(
           snapshot.data!,
           fit: widget.fit,
+          alignment: widget.alignment,
           width: widget.width,
           height: widget.height,
         );

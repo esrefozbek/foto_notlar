@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/security_service.dart';
+import '../services/app_background_service.dart';
+import '../widgets/note_file_image.dart';
 
 enum LockScreenMode { setup, unlock, changePin }
 
@@ -31,11 +33,31 @@ class _LockScreenState extends State<LockScreen> {
   String _errorMessage = '';
   bool _isBiometricsAvailable = false;
   bool _isBiometricsEnabled = false;
+  String? _appBackgroundImagePath;
+  double _backgroundOpacity = 0.18;
+  String _backgroundFit = 'cover';
+  String _backgroundAlignment = 'center';
 
   @override
   void initState() {
     super.initState();
     _checkBiometrics();
+    _loadAppBackground();
+  }
+
+  Future<void> _loadAppBackground() async {
+    final path = await AppBackgroundService.loadLockPath();
+    final settings = await AppBackgroundService.loadDisplaySettings(
+      lockScreen: true,
+    );
+    if (mounted) {
+      setState(() {
+        _appBackgroundImagePath = path;
+        _backgroundOpacity = settings.opacity;
+        _backgroundFit = settings.fit;
+        _backgroundAlignment = settings.alignment;
+      });
+    }
   }
 
   Future<void> _checkBiometrics() async {
@@ -250,125 +272,157 @@ class _LockScreenState extends State<LockScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: widget.canCancel
-          ? AppBar(
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-              leading: IconButton(
-                icon: Icon(
-                  Icons.close,
-                  color: Theme.of(context).colorScheme.onSurface,
-                ),
-                onPressed: () => Navigator.pop(context, false),
-              ),
-            )
-          : null,
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 400),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 24.0,
-                vertical: 16.0,
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Spacer(),
-
-                  // Üst İkon
-                  Container(
-                    width: 72,
-                    height: 72,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.primary
-                          .withValues(alpha: 0.1),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.lock_outline_rounded,
-                      size: 38,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Başlık & Açıklama
-                  Text(
-                    _getTitle(),
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
+    final backgroundPath = _appBackgroundImagePath;
+    final backgroundColor = Theme.of(context).scaffoldBackgroundColor;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ColoredBox(color: backgroundColor),
+        if (backgroundPath != null)
+          Opacity(
+            opacity: _backgroundOpacity,
+            child: NoteFileImage(
+              path: backgroundPath,
+              fit: switch (_backgroundFit) {
+                'contain' => BoxFit.contain,
+                'fill' => BoxFit.fill,
+                _ => BoxFit.cover,
+              },
+              alignment: switch (_backgroundAlignment) {
+                'top' => Alignment.topCenter,
+                'bottom' => Alignment.bottomCenter,
+                _ => Alignment.center,
+              },
+            ),
+          ),
+        Scaffold(
+          backgroundColor: backgroundPath == null
+              ? backgroundColor
+              : Colors.transparent,
+          appBar: widget.canCancel
+              ? AppBar(
+                  backgroundColor: Colors.transparent,
+                  elevation: 0,
+                  leading: IconButton(
+                    icon: Icon(
+                      Icons.close,
                       color: Theme.of(context).colorScheme.onSurface,
                     ),
+                    onPressed: () => Navigator.pop(context, false),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _getSubtitle(),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                )
+              : null,
+          body: SafeArea(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 400),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24.0,
+                    vertical: 16.0,
                   ),
-                  const SizedBox(height: 28),
-
-                  // 4 Nokta (PIN Göstergesi)
-                  Row(
+                  child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
-                    children: List.generate(4, (index) {
-                      final isFilled = index < _enteredPin.length;
-                      return AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        margin: const EdgeInsets.symmetric(horizontal: 10),
-                        width: isFilled ? 18 : 14,
-                        height: isFilled ? 18 : 14,
+                    children: [
+                      const Spacer(),
+
+                      // Üst İkon
+                      Container(
+                        width: 72,
+                        height: 72,
                         decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primary
+                              .withValues(alpha: 0.1),
                           shape: BoxShape.circle,
-                          color: isFilled
-                              ? Theme.of(context).colorScheme.primary
-                              : Theme.of(context).colorScheme.outlineVariant,
-                          border: isFilled
-                              ? Border.all(
-                                  color: Theme.of(context).colorScheme.primary
-                                      .withValues(alpha: 0.65),
-                                  width: 2,
-                                )
-                              : null,
                         ),
-                      );
-                    }),
-                  ),
-                  const SizedBox(height: 16),
+                        child: Icon(
+                          Icons.lock_outline_rounded,
+                          size: 38,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
 
-                  // Hata Mesajı
-                  SizedBox(
-                    height: 24,
-                    child: _errorMessage.isNotEmpty
-                        ? Text(
-                            _errorMessage,
-                            style: TextStyle(
-                              color: Colors.redAccent,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                      // Başlık & Açıklama
+                      Text(
+                        _getTitle(),
+                        style: TextStyle(
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                          color: Theme.of(context).colorScheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _getSubtitle(),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 28),
+
+                      // 4 Nokta (PIN Göstergesi)
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: List.generate(4, (index) {
+                          final isFilled = index < _enteredPin.length;
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            margin: const EdgeInsets.symmetric(horizontal: 10),
+                            width: isFilled ? 18 : 14,
+                            height: isFilled ? 18 : 14,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isFilled
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .outlineVariant,
+                              border: isFilled
+                                  ? Border.all(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primary
+                                          .withValues(alpha: 0.65),
+                                      width: 2,
+                                    )
+                                  : null,
                             ),
-                          )
-                        : null,
+                          );
+                        }),
+                      ),
+                      const SizedBox(height: 16),
+
+                      // Hata Mesajı
+                      SizedBox(
+                        height: 24,
+                        child: _errorMessage.isNotEmpty
+                            ? Text(
+                                _errorMessage,
+                                style: TextStyle(
+                                  color: Colors.redAccent,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              )
+                            : null,
+                      ),
+
+                      const Spacer(),
+
+                      // Tuş Takımı
+                      _buildKeypad(),
+                      const SizedBox(height: 16),
+                    ],
                   ),
-
-                  const Spacer(),
-
-                  // Tuş Takımı
-                  _buildKeypad(),
-                  const SizedBox(height: 16),
-                ],
+                ),
               ),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 
