@@ -38,6 +38,15 @@ void main() {
         updatedAt: DateTime(2025, 1, 3),
         imagesFilePaths: [attachment],
         coverThumbnailPath: attachment,
+        textBlocks: [
+          NoteTextBlock(
+            id: 'backup-block',
+            title: 'Details',
+            content: '**Private markdown**',
+            titleColorValue: 0xFF123456,
+            textColorValue: 0xFF654321,
+          ),
+        ],
       );
 
       final backup = await NotesBackupService.createBackupBytes([
@@ -55,6 +64,10 @@ void main() {
       final restored = result.notes.single;
       expect(restored.title, 'Private note');
       expect(restored.content, 'Private note content');
+      expect(restored.textBlocks.single.title, 'Details');
+      expect(restored.textBlocks.single.content, '**Private markdown**');
+      expect(restored.textBlocks.single.titleColorValue, 0xFF123456);
+      expect(restored.textBlocks.single.textColorValue, 0xFF654321);
       expect(restored.imagesFilePaths, hasLength(1));
       expect(restored.coverThumbnailPath, restored.imagesFilePaths.single);
       expect(await File(restored.imagesFilePaths.single).readAsBytes(), [

@@ -154,11 +154,14 @@ class _WordColorPickerDialogState extends State<WordColorPickerDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
       contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-      title: const Row(
+      title: Row(
         children: [
-          Icon(Icons.palette_rounded, color: Colors.deepPurple),
-          SizedBox(width: 8),
-          Text(
+          Icon(
+            Icons.palette_rounded,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 8),
+          const Text(
             'Not Rengi Seç',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
@@ -184,7 +187,7 @@ class _WordColorPickerDialogState extends State<WordColorPickerDialog> {
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
                       color: _selected == 0xFFFFFFFF
-                          ? Colors.deepPurple
+                          ? Theme.of(context).colorScheme.primary
                           : Colors.grey.shade300,
                       width: _selected == 0xFFFFFFFF ? 2 : 1,
                     ),
@@ -203,9 +206,9 @@ class _WordColorPickerDialogState extends State<WordColorPickerDialog> {
                       ),
                       const Spacer(),
                       if (_selected == 0xFFFFFFFF)
-                        const Icon(
+                        Icon(
                           Icons.check_circle_rounded,
-                          color: Colors.deepPurple,
+                          color: Theme.of(context).colorScheme.primary,
                           size: 18,
                         ),
                     ],
@@ -241,16 +244,16 @@ class _WordColorPickerDialogState extends State<WordColorPickerDialog> {
                           shape: BoxShape.circle,
                           border: Border.all(
                             color: isSelected
-                                ? Colors.deepPurple
+                                ? Theme.of(context).colorScheme.primary
                                 : Colors.grey.shade300,
                             width: isSelected ? 2.5 : 1,
                           ),
                         ),
                         child: isSelected
-                            ? const Icon(
+                            ? Icon(
                                 Icons.check,
                                 size: 14,
-                                color: Colors.deepPurple,
+                                color: Theme.of(context).colorScheme.primary,
                               )
                             : null,
                       ),

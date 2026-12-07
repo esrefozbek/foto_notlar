@@ -202,7 +202,7 @@ class AlarmService {
                       ),
                     ),
                     const SizedBox(width: 12),
-                    const Expanded(
+                    Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -215,7 +215,10 @@ class AlarmService {
                           ),
                           Text(
                             'Nota ne zaman alarm kurulsun?',
-                            style: TextStyle(fontSize: 12, color: Colors.grey),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                            ),
                           ),
                         ],
                       ),
@@ -227,9 +230,9 @@ class AlarmService {
 
                 // Hızlı Seçenek 1: 15 Dakika Sonra
                 ListTile(
-                  leading: const Icon(
+                  leading: Icon(
                     Icons.timer_outlined,
-                    color: Colors.deepPurple,
+                    color: Theme.of(ctx).colorScheme.primary,
                   ),
                   title: const Text('15 dakika sonra'),
                   subtitle: Text(

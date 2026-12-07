@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../domain/entities/note.dart';
@@ -13,8 +15,10 @@ import '../../../../services/alarm_service.dart';
 import '../../../../services/note_storage.dart';
 import '../../../../services/notes_backup_service.dart';
 import '../../../../services/security_service.dart';
+import '../../../../services/media_import_service.dart';
 import '../../../../services/media_thumbnail_service.dart';
 import '../../../../widgets/ai_settings_dialog.dart';
+import '../../../../widgets/app_theme_settings_dialog.dart';
 import '../../../../widgets/backup_password_dialog.dart';
 import '../../../../widgets/note_card.dart';
 import '../../../../widgets/voice_recorder_dialog.dart';
@@ -277,7 +281,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (result != null) {
       final now = DateTime.now();
       final audioId = 'audio_${now.microsecondsSinceEpoch}';
-      final filePath = await NoteFileStorage.importFile(
+      final imported = await mediaImportService.importFile(
         'media/audio',
         'm4a',
         audioId,
@@ -295,7 +299,7 @@ class _HomeScreenState extends State<HomeScreen> {
           AudioItem(
             id: audioId,
             name: 'Ses Kaydı 1',
-            filePath: filePath,
+            filePath: imported.filePath,
             durationSeconds: result.durationSeconds,
           ),
         ],
@@ -369,20 +373,28 @@ class _HomeScreenState extends State<HomeScreen> {
       if (files.isNotEmpty) {
         final now = DateTime.now();
         final imagePaths = <String>[];
+        var duplicateCount = 0;
         for (final file in files) {
           final imageId = 'image_${DateTime.now().microsecondsSinceEpoch}';
           final extension = file.name.contains('.')
               ? file.name.split('.').last
               : 'jpg';
-          final filePath = await NoteFileStorage.importFile(
+          final imported = await mediaImportService.importFile(
             'media/images',
             extension,
             imageId,
             sourcePath: kIsWeb ? null : file.path,
             bytes: kIsWeb ? await file.readAsBytes() : null,
+            currentNotePaths: imagePaths,
           );
-          imagePaths.add(filePath);
+          if (imported.alreadyInCurrentNote) {
+            duplicateCount++;
+            continue;
+          }
+          imagePaths.add(imported.filePath);
         }
+        _showDuplicateQuickItems(duplicateCount);
+        if (imagePaths.isEmpty) return;
         final dateStr = DateFormat('d MMMM, HH:mm', 'tr_TR').format(now);
         final newNote = Note(
           id: now.millisecondsSinceEpoch.toString(),
@@ -462,18 +474,23 @@ class _HomeScreenState extends State<HomeScreen> {
       if (source == null) return;
 
       final videos = <VideoItem>[];
+      var duplicateCount = 0;
       if (source == 'camera') {
         final file = await _picker.pickVideo(source: ImageSource.camera);
         if (file != null) {
           final bytes = kIsWeb ? await file.readAsBytes() : null;
-          videos.add(
-            await _storeQuickVideo(
-              name: file.name,
-              sourcePath: kIsWeb ? null : file.path,
-              bytes: bytes,
-              sizeBytes: await file.length(),
-            ),
+          final video = await _storeQuickVideo(
+            name: file.name,
+            sourcePath: kIsWeb ? null : file.path,
+            bytes: bytes,
+            sizeBytes: await file.length(),
+            currentNotePaths: videos.map((item) => item.filePath),
           );
+          if (video == null) {
+            duplicateCount++;
+          } else {
+            videos.add(video);
+          }
         }
       } else {
         final files = await FilePicker.pickFiles(
@@ -499,16 +516,21 @@ class _HomeScreenState extends State<HomeScreen> {
           final bytes = kIsWeb || file.path == null
               ? await file.readAsBytes()
               : null;
-          videos.add(
-            await _storeQuickVideo(
-              name: file.name,
-              sourcePath: file.path,
-              bytes: bytes,
-              sizeBytes: knownSize ?? bytes?.length ?? 0,
-            ),
+          final video = await _storeQuickVideo(
+            name: file.name,
+            sourcePath: file.path,
+            bytes: bytes,
+            sizeBytes: knownSize ?? bytes?.length ?? 0,
+            currentNotePaths: videos.map((item) => item.filePath),
           );
+          if (video == null) {
+            duplicateCount++;
+          } else {
+            videos.add(video);
+          }
         }
       }
+      _showDuplicateQuickItems(duplicateCount);
 
       if (videos.isNotEmpty) {
         final now = DateTime.now();
@@ -548,26 +570,29 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<VideoItem> _storeQuickVideo({
+  Future<VideoItem?> _storeQuickVideo({
     required String name,
     required String? sourcePath,
     required List<int>? bytes,
     required int sizeBytes,
+    Iterable<String> currentNotePaths = const [],
   }) async {
     final videoId =
         'video_${DateTime.now().microsecondsSinceEpoch}_${name.hashCode}';
     final extension = name.contains('.') ? name.split('.').last : 'mp4';
-    final storedPath = await NoteFileStorage.importFile(
+    final imported = await mediaImportService.importFile(
       'media/video',
       extension,
       videoId,
       sourcePath: kIsWeb ? null : sourcePath,
       bytes: bytes,
+      currentNotePaths: currentNotePaths,
     );
+    if (imported.alreadyInCurrentNote) return null;
     return VideoItem(
       id: videoId,
       name: name,
-      filePath: storedPath,
+      filePath: imported.filePath,
       sizeBytes: sizeBytes,
     );
   }
@@ -644,6 +669,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       if (files.isNotEmpty) {
         final documents = <DocumentItem>[];
+        var duplicateCount = 0;
         for (final file in files) {
           final ext =
               file.extension ??
@@ -655,24 +681,31 @@ class _HomeScreenState extends State<HomeScreen> {
           final documentId =
               'doc_${DateTime.now().microsecondsSinceEpoch}_${file.name}';
           final isPdf = ext.toLowerCase() == 'pdf';
-          final storedPath = await NoteFileStorage.importFile(
+          final imported = await mediaImportService.importFile(
             isPdf ? 'pdf' : 'documents',
             ext,
             documentId,
             sourcePath: kIsWeb ? null : file.path,
             bytes: bytes,
+            currentNotePaths: documents.map((item) => item.filePath),
           );
+          if (imported.alreadyInCurrentNote) {
+            duplicateCount++;
+            continue;
+          }
           documents.add(
             DocumentItem(
               id: documentId,
               name: file.name,
               extension: ext.toLowerCase(),
               sizeBytes: size,
-              filePath: storedPath,
+              filePath: imported.filePath,
             ),
           );
         }
 
+        _showDuplicateQuickItems(duplicateCount);
+        if (documents.isEmpty) return;
         final now = DateTime.now();
         final newNote = Note(
           id: now.millisecondsSinceEpoch.toString(),
@@ -727,10 +760,10 @@ class _HomeScreenState extends State<HomeScreen> {
             padding: const EdgeInsets.symmetric(vertical: 16.0),
             child: Wrap(
               children: [
-                const ListTile(
+                ListTile(
                   leading: Icon(
                     Icons.shield_outlined,
-                    color: Colors.deepPurple,
+                    color: Theme.of(context).colorScheme.primary,
                     size: 28,
                   ),
                   title: Text(
@@ -761,9 +794,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   if (hasBiometrics)
                     SwitchListTile(
-                      secondary: const Icon(
+                      secondary: Icon(
                         Icons.fingerprint,
-                        color: Colors.deepPurple,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
                       title: const Text('Parmak İzi ile Giriş'),
                       value: biometricsEnabled,
@@ -824,9 +857,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ] else ...[
                   ListTile(
-                    leading: const Icon(
+                    leading: Icon(
                       Icons.lock_outline,
-                      color: Colors.deepPurple,
+                      color: Theme.of(context).colorScheme.primary,
                     ),
                     title: const Text('PIN Kilidi Oluştur'),
                     subtitle: const Text(
@@ -998,6 +1031,80 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _exportSqliteDatabase() async {
+    if (kIsWeb) {
+      _showBackupMessage(
+        'Web sürümünde SQLite kullanılmıyor. Tarayıcıdaki notlar için '
+        '“Şifreli yedek oluştur” seçeneğini kullanın.',
+      );
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('SQLite veritabanını dışa aktar?'),
+        content: const Text(
+          'Bu dosya parola ile korunmaz. Not metinleri ve medya dosyaları '
+          'SQLite dışında saklandığı için tek başına tam yedek değildir. '
+          'Tam yedek için “Şifreli yedek oluştur” seçeneğini kullanın.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('İptal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Dışa aktar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    try {
+      final shared = await _withBackupProgress<bool>(
+        'SQLite veritabanı hazırlanıyor...',
+        () async {
+          final temporaryDirectory = await getTemporaryDirectory();
+          final databaseFile = File(
+            '${temporaryDirectory.path}${Platform.pathSeparator}'
+            'foto-notlar-${DateTime.now().microsecondsSinceEpoch}.sqlite',
+          );
+          try {
+            await NoteStorage.exportSqliteDatabaseTo(databaseFile.path);
+            final shareResult = await SharePlus.instance.share(
+              ShareParams(
+                files: [
+                  XFile(databaseFile.path, mimeType: 'application/vnd.sqlite3'),
+                ],
+                subject: 'Foto Notlar SQLite veritabanı',
+                text:
+                    'Not metinleri ve medya dosyaları SQLite dışında saklanır; '
+                    'veritabanı dosyası şifrelenmemiştir.',
+              ),
+            );
+            return shareResult.status != ShareResultStatus.dismissed;
+          } finally {
+            if (await databaseFile.exists()) await databaseFile.delete();
+          }
+        },
+      );
+      if (!mounted) return;
+      _showBackupMessage(
+        shared
+            ? 'Veritabanı paylaşım menüsünde açıldı; kaydetmeyi unutmayın.'
+            : 'Veritabanı paylaşımı iptal edildi.',
+      );
+    } catch (error) {
+      debugPrint('SQLite export failed: $error');
+      if (mounted) {
+        _showBackupMessage('SQLite veritabanı dışa aktarılamadı: $error');
+      }
+    }
+  }
+
   Future<BackupImportMode?> _chooseBackupImportMode() {
     return showDialog<BackupImportMode>(
       context: context,
@@ -1078,6 +1185,18 @@ class _HomeScreenState extends State<HomeScreen> {
   void _showBackupMessage(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _showDuplicateQuickItems(int count) {
+    if (mounted && count > 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '$count dosya bu nota zaten eklendiği için tekrar eklenmedi.',
+          ),
+        ),
+      );
+    }
   }
 
   void _showBackupError(Object error) {
@@ -1164,6 +1283,12 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: const Icon(Icons.shield_outlined),
             onSelected: (action) {
               switch (action) {
+                case 'theme':
+                  showDialog<void>(
+                    context: context,
+                    builder: (context) => const AppThemeSettingsDialog(),
+                  );
+                  break;
                 case 'security':
                   _showSecuritySettings();
                   break;
@@ -1173,9 +1298,20 @@ class _HomeScreenState extends State<HomeScreen> {
                 case 'import':
                   _importBackup();
                   break;
+                case 'sqlite-export':
+                  _exportSqliteDatabase();
+                  break;
               }
             },
             itemBuilder: (context) => const [
+              PopupMenuItem(
+                value: 'theme',
+                child: ListTile(
+                  leading: Icon(Icons.palette_outlined),
+                  title: Text('Tema ve renkler'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
               PopupMenuItem(
                 value: 'security',
                 child: ListTile(
@@ -1197,6 +1333,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ListTile(
                   leading: Icon(Icons.settings_backup_restore_rounded),
                   title: Text('Yedekten geri yükle'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'sqlite-export',
+                child: ListTile(
+                  leading: Icon(Icons.storage_rounded),
+                  title: Text('SQLite veritabanını dışa aktar'),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
@@ -1308,11 +1452,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.deepPurple,
+                    color: Theme.of(context).colorScheme.primary,
                     borderRadius: BorderRadius.circular(20),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.deepPurple.withValues(alpha: 0.3),
+                        color: Theme.of(context).colorScheme.primary
+                            .withValues(alpha: 0.3),
                         blurRadius: 6,
                         offset: const Offset(0, 2),
                       ),
@@ -1383,7 +1528,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Icon(
               isSearching ? Icons.search_off_rounded : Icons.note_add_outlined,
               size: 80,
-              color: Colors.grey.shade400,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
             const SizedBox(height: 16),
             Text(
@@ -1391,14 +1536,17 @@ class _HomeScreenState extends State<HomeScreen> {
               style: TextStyle(
                 fontSize: 20,
                 fontWeight: FontWeight.bold,
-                color: Colors.grey.shade700,
+                color: Theme.of(context).colorScheme.onSurface,
               ),
             ),
             const SizedBox(height: 8),
             Text(
               isSearching ? 'Farklı bir arama terimi deneyebilirsiniz.' : 'Aşağıdaki panelden anında ses, foto veya belge ekleyerek başlayın!',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+              style: TextStyle(
+                fontSize: 14,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -1422,7 +1570,9 @@ class _HomeScreenState extends State<HomeScreen> {
             elevation: 2,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: Colors.grey.withValues(alpha: 0.2)),
+              side: BorderSide(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
             ),
             child: ListTile(
               contentPadding: const EdgeInsets.symmetric(
@@ -1433,7 +1583,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 note.isPinned
                     ? Icons.push_pin_rounded
                     : Icons.drag_handle_rounded,
-                color: note.isPinned ? Colors.deepPurple : Colors.grey,
+                color: note.isPinned
+                    ? Theme.of(context).colorScheme.primary
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
               title: Text(
                 note.title,
@@ -1446,9 +1598,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              trailing: const Icon(
+              trailing: Icon(
                 Icons.drag_indicator_rounded,
-                color: Colors.grey,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
           ),
@@ -1518,9 +1670,9 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Wrap(
             children: [
               ListTile(
-                leading: const Icon(
+                leading: Icon(
                   Icons.edit_outlined,
-                  color: Colors.deepPurple,
+                  color: Theme.of(context).colorScheme.primary,
                 ),
                 title: const Text('Düzenle'),
                 onTap: () {
@@ -1550,7 +1702,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   note.isPinned
                       ? Icons.push_pin_outlined
                       : Icons.push_pin_rounded,
-                  color: Colors.deepPurple,
+                  color: Theme.of(context).colorScheme.primary,
                 ),
                 title: Text(
                   note.isPinned ? 'Sabitlik Kaldır' : 'En Üste Sabitle',

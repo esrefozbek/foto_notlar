@@ -25,6 +25,12 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor])
     : super(executor ?? driftDatabase(name: 'foto_notlar'));
 
+  Future<void> exportSqliteDatabaseTo(String destination) async {
+    await exclusively(() async {
+      await customStatement('VACUUM INTO ?;', [destination]);
+    });
+  }
+
   @override
   int get schemaVersion => 2;
 

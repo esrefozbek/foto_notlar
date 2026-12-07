@@ -5,23 +5,27 @@ import '../models/note.dart';
 import '../services/note_storage.dart';
 
 class MediaTransferResult {
-  final String targetNoteId;
-  final bool
-  isMove; // true: Taşı (orijinalden sil), false: Kopyala (orijinalde kalsın)
+  final Set<String> targetNoteIds;
+  final bool isMove;
 
-  MediaTransferResult({required this.targetNoteId, required this.isMove});
+  MediaTransferResult({
+    required Set<String> targetNoteIds,
+    required this.isMove,
+  }) : targetNoteIds = Set.unmodifiable(targetNoteIds);
 }
 
 class MediaTransferDialog extends StatefulWidget {
   final String? currentNoteId;
   final String mediaType; // "Fotoğraf", "Ses Kaydı", "Belge"
   final String mediaName;
+  final Future<List<Note>> Function()? loadNotes;
 
   const MediaTransferDialog({
     super.key,
     this.currentNoteId,
     required this.mediaType,
     required this.mediaName,
+    this.loadNotes,
   });
 
   @override
@@ -31,7 +35,7 @@ class MediaTransferDialog extends StatefulWidget {
 class _MediaTransferDialogState extends State<MediaTransferDialog> {
   List<Note> _availableNotes = [];
   bool _isLoading = true;
-  String? _selectedNoteId;
+  final Set<String> _selectedNoteIds = {};
   bool _isMove = false; // Varsayılan Kopyala
   String _searchQuery = '';
 
@@ -42,7 +46,8 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
   }
 
   Future<void> _loadOtherNotes() async {
-    final allNotes = await NoteStorage.loadNotes();
+    final allNotes =
+        await (widget.loadNotes?.call() ?? NoteStorage.loadNotes());
     final filtered = allNotes
         .where((n) => n.id != widget.currentNoteId)
         .toList();
@@ -53,7 +58,7 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
         _availableNotes = filtered;
         _isLoading = false;
         if (filtered.isNotEmpty) {
-          _selectedNoteId = filtered.first.id;
+          _selectedNoteIds.add(filtered.first.id);
         }
       });
     }
@@ -61,6 +66,7 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     final filteredList = _searchQuery.isEmpty
         ? _availableNotes
         : _availableNotes
@@ -79,7 +85,7 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       title: Row(
         children: [
-          const Icon(Icons.drive_file_move_outlined, color: Colors.deepPurple),
+          Icon(Icons.drive_file_move_outlined, color: colorScheme.primary),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -99,12 +105,12 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                 ),
               )
             : _availableNotes.isEmpty
-            ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 20.0),
+            ? Padding(
+                padding: const EdgeInsets.symmetric(vertical: 20.0),
                 child: Text(
                   'Aktarma yapabileceğiniz başka bir kayıtlı not bulunamadı. Lütfen önce başka bir not oluşturun.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey),
+                  style: TextStyle(color: colorScheme.onSurfaceVariant),
                 ),
               )
             : Column(
@@ -115,10 +121,10 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                     'Seçilen: ${widget.mediaName}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: Colors.black87,
+                      color: colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -127,7 +133,7 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                   Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
-                      color: Colors.grey.shade100,
+                      color: colorScheme.surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: Row(
@@ -162,8 +168,8 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                                       ? FontWeight.bold
                                       : FontWeight.normal,
                                   color: !_isMove
-                                      ? Colors.deepPurple
-                                      : Colors.black87,
+                                      ? colorScheme.primary
+                                      : colorScheme.onSurface,
                                 ),
                               ),
                             ),
@@ -200,7 +206,7 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                                       : FontWeight.normal,
                                   color: _isMove
                                       ? Colors.deepOrange
-                                      : Colors.black87,
+                                      : colorScheme.onSurface,
                                 ),
                               ),
                             ),
@@ -211,12 +217,21 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                   ),
                   const SizedBox(height: 14),
 
-                  const Text(
-                    'Hedef Notu Seçin:',
+                  Text(
+                    'Hedef Notları Seçin:',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
-                      color: Colors.grey,
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${_selectedNoteIds.length} not seçildi',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -251,14 +266,14 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                       separatorBuilder: (_, _) => const Divider(height: 1),
                       itemBuilder: (context, index) {
                         final note = filteredList[index];
-                        final isSelected = note.id == _selectedNoteId;
+                        final isSelected = _selectedNoteIds.contains(note.id);
                         return ListTile(
                           dense: true,
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 8,
                           ),
                           selected: isSelected,
-                          selectedTileColor: Colors.deepPurple.withValues(
+                          selectedTileColor: colorScheme.primary.withValues(
                             alpha: 0.08,
                           ),
                           shape: RoundedRectangleBorder(
@@ -273,8 +288,8 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                                   ? FontWeight.bold
                                   : FontWeight.normal,
                               color: isSelected
-                                  ? Colors.deepPurple
-                                  : Colors.black87,
+                                  ? colorScheme.primary
+                                  : colorScheme.onSurface,
                             ),
                           ),
                           subtitle: Text(
@@ -284,19 +299,11 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                             ).format(note.updatedAt),
                             style: const TextStyle(fontSize: 11),
                           ),
-                          trailing: isSelected
-                              ? const Icon(
-                                  Icons.check_circle,
-                                  color: Colors.deepPurple,
-                                  size: 20,
-                                )
-                              : const Icon(
-                                  Icons.radio_button_unchecked,
-                                  size: 20,
-                                  color: Colors.grey,
-                                ),
-                          onTap: () =>
-                              setState(() => _selectedNoteId = note.id),
+                          trailing: Checkbox(
+                            value: isSelected,
+                            onChanged: (_) => _toggleNote(note.id),
+                          ),
+                          onTap: () => _toggleNote(note.id),
                         );
                       },
                     ),
@@ -312,26 +319,38 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
         if (_availableNotes.isNotEmpty)
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: _isMove ? Colors.deepOrange : Colors.deepPurple,
-              foregroundColor: Colors.white,
+              backgroundColor: _isMove
+                  ? Colors.deepOrange
+                  : colorScheme.primary,
+              foregroundColor: _isMove ? Colors.white : colorScheme.onPrimary,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
             ),
-            onPressed: _selectedNoteId != null
+            onPressed: _selectedNoteIds.isNotEmpty
                 ? () {
                     Navigator.pop(
                       context,
                       MediaTransferResult(
-                        targetNoteId: _selectedNoteId!,
+                        targetNoteIds: _selectedNoteIds,
                         isMove: _isMove,
                       ),
                     );
                   }
                 : null,
-            child: Text(_isMove ? 'Taşı' : 'Kopyala'),
+            child: Text(
+              '${_isMove ? 'Taşı' : 'Kopyala'} (${_selectedNoteIds.length} not)',
+            ),
           ),
       ],
     );
+  }
+
+  void _toggleNote(String noteId) {
+    setState(() {
+      if (!_selectedNoteIds.add(noteId)) {
+        _selectedNoteIds.remove(noteId);
+      }
+    });
   }
 }

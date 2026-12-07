@@ -4,6 +4,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'screens/home_screen.dart';
 import 'screens/lock_screen.dart';
 import 'services/alarm_service.dart';
+import 'services/app_theme_controller.dart';
 import 'services/note_storage.dart';
 import 'services/security_service.dart';
 
@@ -12,6 +13,7 @@ void main() async {
   await initializeDateFormatting('tr_TR', null);
   await NoteStorage.initialize();
   await AlarmService.initialize();
+  await AppThemeController.instance.load();
   runApp(const PhotoNotesApp());
 }
 
@@ -20,24 +22,72 @@ class PhotoNotesApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Fotoğraflı Notlar',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.deepPurple,
-          brightness: Brightness.light,
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF8F9FA),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFFF8F9FA),
-          elevation: 0,
-          scrolledUnderElevation: 1,
-          centerTitle: false,
-        ),
-      ),
-      home: const AuthGate(),
+    return AnimatedBuilder(
+      animation: AppThemeController.instance,
+      builder: (context, _) {
+        final palette = AppThemeController.instance.palette;
+        final brightness = palette.brightness;
+        final scheme = ColorScheme.fromSeed(
+          seedColor: palette.primary,
+          brightness: brightness,
+          primary: palette.primary,
+          onPrimary:
+              ThemeData.estimateBrightnessForColor(palette.primary) ==
+                  Brightness.dark
+              ? Colors.white
+              : Colors.black,
+          secondary: palette.accent,
+          onSecondary:
+              ThemeData.estimateBrightnessForColor(palette.accent) ==
+                  Brightness.dark
+              ? Colors.white
+              : Colors.black,
+          surface: palette.surface,
+          onSurface: palette.text,
+          onSurfaceVariant: palette.secondaryText,
+          outline: palette.border,
+          outlineVariant: palette.border,
+          error: const Color(0xFFB3261E),
+        );
+        return MaterialApp(
+          title: 'Fotoğraflı Notlar',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            useMaterial3: true,
+            brightness: brightness,
+            colorScheme: scheme,
+            scaffoldBackgroundColor: palette.background,
+            canvasColor: palette.surface,
+            cardColor: palette.surface,
+            dividerColor: palette.border,
+            appBarTheme: AppBarTheme(
+              backgroundColor: palette.surface,
+              foregroundColor: palette.text,
+              elevation: 0,
+              scrolledUnderElevation: 1,
+              centerTitle: false,
+            ),
+            iconTheme: IconThemeData(color: palette.secondaryText),
+            inputDecorationTheme: InputDecorationTheme(
+              filled: true,
+              fillColor: palette.surface,
+              labelStyle: TextStyle(color: palette.secondaryText),
+              hintStyle: TextStyle(color: palette.secondaryText),
+              border: OutlineInputBorder(
+                borderSide: BorderSide(color: palette.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderSide: BorderSide(color: palette.border),
+              ),
+            ),
+          ),
+          builder: (context, child) => DefaultTextStyle.merge(
+            style: TextStyle(color: palette.text),
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: const AuthGate(),
+        );
+      },
     );
   }
 }
@@ -72,10 +122,11 @@ class _AuthGateState extends State<AuthGate> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return const Scaffold(
-        backgroundColor: Color(0xFFF7F8FC),
+      return Scaffold(
         body: Center(
-          child: CircularProgressIndicator(color: Colors.deepPurple),
+          child: CircularProgressIndicator(
+            color: Theme.of(context).colorScheme.primary,
+          ),
         ),
       );
     }

@@ -8,6 +8,9 @@ class DriftNoteRepository implements NoteRepository {
 
   final AppDatabase _database;
 
+  Future<void> exportSqliteDatabaseTo(String destination) =>
+      _database.exportSqliteDatabaseTo(destination);
+
   @override
   Future<List<Note>> getAll() async {
     final notes = await _database.notesDao.getAll();
@@ -15,6 +18,7 @@ class DriftNoteRepository implements NoteRepository {
       if (note.contentFilePath.isNotEmpty) {
         note.content = await NoteFileStorage.readText(note.contentFilePath);
       }
+      note.ensureLegacyTextBlock();
     }
     return notes;
   }
@@ -34,7 +38,10 @@ class DriftNoteRepository implements NoteRepository {
   }
 
   @override
-  Future<bool> updateById(String noteId, void Function(Note note) update) async {
+  Future<bool> updateById(
+    String noteId,
+    void Function(Note note) update,
+  ) async {
     final notes = await _database.notesDao.getAll();
     final index = notes.indexWhere((note) => note.id == noteId);
     if (index == -1) return false;
@@ -43,6 +50,7 @@ class DriftNoteRepository implements NoteRepository {
     if (note.contentFilePath.isNotEmpty) {
       note.content = await NoteFileStorage.readText(note.contentFilePath);
     }
+    note.ensureLegacyTextBlock();
     final previousPaths = NoteFileStorage.pathsForNotes(notes);
     update(note);
     await NoteFileStorage.persistNoteContent(note);

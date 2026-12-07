@@ -8,6 +8,10 @@ class DocumentListWidget extends StatelessWidget {
   final Function(int index) onDelete;
   final Function(int index)? onTransfer;
   final Color? accentColor;
+  final bool selectionMode;
+  final Set<String> selectedIds;
+  final ValueChanged<int>? onItemLongPress;
+  final ValueChanged<int>? onSelectionTap;
 
   const DocumentListWidget({
     super.key,
@@ -15,6 +19,10 @@ class DocumentListWidget extends StatelessWidget {
     required this.onDelete,
     this.onTransfer,
     this.accentColor,
+    this.selectionMode = false,
+    this.selectedIds = const {},
+    this.onItemLongPress,
+    this.onSelectionTap,
   });
 
   Color _getExtensionColor(String ext) {
@@ -62,7 +70,7 @@ class DocumentListWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     if (documents.isEmpty) return const SizedBox.shrink();
 
-    final color = accentColor ?? Colors.deepPurple;
+    final color = accentColor ?? Theme.of(context).colorScheme.primary;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -89,18 +97,24 @@ class DocumentListWidget extends StatelessWidget {
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, index) {
             final doc = documents[index];
+            final isSelected = selectedIds.contains(doc.id);
             final extColor = _getExtensionColor(doc.extension);
             final extIcon = _getExtensionIcon(doc.extension);
 
             return InkWell(
-              onTap: () async {
-                final err = await DocumentService.openDocument(doc);
-                if (err != null && context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Dosya açılamadı: $err')),
-                  );
-                }
-              },
+              onLongPress: onItemLongPress == null
+                  ? null
+                  : () => onItemLongPress!(index),
+              onTap: selectionMode
+                  ? () => onSelectionTap?.call(index)
+                  : () async {
+                      final err = await DocumentService.openDocument(doc);
+                      if (err != null && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('Dosya açılamadı: $err')),
+                        );
+                      }
+                    },
               borderRadius: BorderRadius.circular(14),
               child: Container(
                 padding: const EdgeInsets.symmetric(
@@ -108,9 +122,14 @@ class DocumentListWidget extends StatelessWidget {
                   vertical: 10,
                 ),
                 decoration: BoxDecoration(
-                  color: extColor.withValues(alpha: 0.06),
+                  color: isSelected
+                      ? color.withValues(alpha: 0.1)
+                      : extColor.withValues(alpha: 0.06),
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: extColor.withValues(alpha: 0.3)),
+                  border: Border.all(
+                    color: isSelected ? color : extColor.withValues(alpha: 0.3),
+                    width: isSelected ? 2 : 1,
+                  ),
                 ),
                 child: Row(
                   children: [
@@ -119,10 +138,14 @@ class DocumentListWidget extends StatelessWidget {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                        color: extColor,
+                        color: isSelected ? color : extColor,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(extIcon, color: Colors.white, size: 22),
+                      child: Icon(
+                        isSelected ? Icons.check_rounded : extIcon,
+                        color: Colors.white,
+                        size: 22,
+                      ),
                     ),
                     const SizedBox(width: 12),
 
@@ -166,7 +189,9 @@ class DocumentListWidget extends StatelessWidget {
                                 doc.formattedSize,
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: Colors.grey.shade600,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -176,67 +201,82 @@ class DocumentListWidget extends StatelessWidget {
                     ),
 
                     // Menü (⋮)
-                    PopupMenuButton<String>(
-                      icon: const Icon(
-                        Icons.more_vert,
-                        size: 20,
-                        color: Colors.grey,
-                      ),
-                      onSelected: (val) async {
-                        if (val == 'open') {
-                          final err = await DocumentService.openDocument(doc);
-                          if (err != null && context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('Dosya açılamadı: $err')),
-                            );
-                          }
-                        } else if (val == 'transfer') {
-                          onTransfer?.call(index);
-                        } else if (val == 'delete') {
-                          onDelete(index);
-                        }
-                      },
-                      itemBuilder: (ctx) => [
-                        const PopupMenuItem(
-                          value: 'open',
-                          child: Row(
-                            children: [
-                              Icon(Icons.open_in_new_rounded, size: 18),
-                              SizedBox(width: 8),
-                              Text('Aç'),
-                            ],
-                          ),
+                    if (selectionMode)
+                      Icon(
+                        isSelected
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        color: isSelected
+                            ? color
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      )
+                    else
+                      PopupMenuButton<String>(
+                        icon: Icon(
+                          Icons.more_vert,
+                          size: 20,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
-                        if (onTransfer != null)
+                        onSelected: (val) async {
+                          if (val == 'open') {
+                            final err = await DocumentService.openDocument(doc);
+                            if (err != null && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Dosya açılamadı: $err'),
+                                ),
+                              );
+                            }
+                          } else if (val == 'transfer') {
+                            onTransfer?.call(index);
+                          } else if (val == 'delete') {
+                            onDelete(index);
+                          }
+                        },
+                        itemBuilder: (ctx) => [
                           const PopupMenuItem(
-                            value: 'transfer',
+                            value: 'open',
                             child: Row(
                               children: [
-                                Icon(Icons.drive_file_move_outlined, size: 18),
+                                Icon(Icons.open_in_new_rounded, size: 18),
                                 SizedBox(width: 8),
-                                Text('Başka Nota Kopyala / Taşı'),
+                                Text('Aç'),
                               ],
                             ),
                           ),
-                        const PopupMenuItem(
-                          value: 'delete',
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.delete_outline,
-                                size: 18,
-                                color: Colors.redAccent,
+                          if (onTransfer != null)
+                            const PopupMenuItem(
+                              value: 'transfer',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.drive_file_move_outlined,
+                                    size: 18,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text('Başka Nota Kopyala / Taşı'),
+                                ],
                               ),
-                              SizedBox(width: 8),
-                              Text(
-                                'Sil',
-                                style: TextStyle(color: Colors.redAccent),
-                              ),
-                            ],
+                            ),
+                          const PopupMenuItem(
+                            value: 'delete',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.delete_outline,
+                                  size: 18,
+                                  color: Colors.redAccent,
+                                ),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Sil',
+                                  style: TextStyle(color: Colors.redAccent),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                   ],
                 ),
               ),

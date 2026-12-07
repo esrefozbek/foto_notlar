@@ -179,12 +179,8 @@ class NotesBackupService {
     final handle = await file.open();
     try {
       Future<Uint8List> readAt(int offset, int length) async {
-        if (offset < 0 ||
-            length < 0 ||
-            offset + length > totalLength) {
-          throw const InvalidBackupException(
-            'Yedek dosyası eksik veya bozuk.',
-          );
+        if (offset < 0 || length < 0 || offset + length > totalLength) {
+          throw const InvalidBackupException('Yedek dosyası eksik veya bozuk.');
         }
         await handle.setPosition(offset);
         return _readFully(handle, length);
@@ -369,11 +365,7 @@ class NotesBackupService {
     late final List<int> manifestBytes;
     try {
       manifestBytes = await _cipher.decrypt(
-        SecretBox(
-          manifestCipherText,
-          nonce: manifestNonce,
-          mac: manifestMac,
-        ),
+        SecretBox(manifestCipherText, nonce: manifestNonce, mac: manifestMac),
         secretKey: secretKey,
         aad: _manifestAad(header),
       );
@@ -402,9 +394,11 @@ class NotesBackupService {
     final restoredPaths = <String, String>{};
 
     try {
-      for (var assetIndex = 0;
-          assetIndex < manifest.assets.length;
-          assetIndex++) {
+      for (
+        var assetIndex = 0;
+        assetIndex < manifest.assets.length;
+        assetIndex++
+      ) {
         final asset = manifest.assets[assetIndex];
         final chunks = _decryptAsset(
           asset: asset,
@@ -433,7 +427,9 @@ class NotesBackupService {
       }
 
       if (offset != totalLength) {
-        throw const InvalidBackupException('Yedek dosyası beklenmedik veri içeriyor.');
+        throw const InvalidBackupException(
+          'Yedek dosyası beklenmedik veri içeriyor.',
+        );
       }
 
       for (final note in addedNotes) {
@@ -548,6 +544,7 @@ class NotesBackupService {
           );
         }
         note.content = rawNote['content'] as String;
+        note.ensureLegacyTextBlock();
         _collectAssetIds(note, referencedIds);
         notes.add(note);
       }
@@ -664,7 +661,9 @@ class NotesBackupService {
       final cover = note.coverThumbnailPath;
       if (cover != null && cover.isNotEmpty) paths.add(cover);
       paths.addAll(
-        note.audios.map((item) => item.filePath).where((path) => path.isNotEmpty),
+        note.audios
+            .map((item) => item.filePath)
+            .where((path) => path.isNotEmpty),
       );
       paths.addAll(
         note.documents

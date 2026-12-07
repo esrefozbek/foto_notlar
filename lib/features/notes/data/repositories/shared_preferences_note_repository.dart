@@ -27,6 +27,7 @@ class SharedPreferencesNoteRepository implements NoteRepository {
       if (note.contentFilePath.isNotEmpty) {
         note.content = await NoteFileStorage.readText(note.contentFilePath);
       }
+      note.ensureLegacyTextBlock();
     }
     return notes;
   }

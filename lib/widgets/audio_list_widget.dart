@@ -14,6 +14,10 @@ class AudioListWidget extends StatefulWidget {
   final Function(int index, String newName) onRename;
   final Function(int index)? onTransfer;
   final Color? accentColor;
+  final bool selectionMode;
+  final Set<String> selectedIds;
+  final ValueChanged<int>? onItemLongPress;
+  final ValueChanged<int>? onSelectionTap;
 
   const AudioListWidget({
     super.key,
@@ -22,6 +26,10 @@ class AudioListWidget extends StatefulWidget {
     required this.onRename,
     this.onTransfer,
     this.accentColor,
+    this.selectionMode = false,
+    this.selectedIds = const {},
+    this.onItemLongPress,
+    this.onSelectionTap,
   });
 
   @override
@@ -129,7 +137,7 @@ class _AudioListWidgetState extends State<AudioListWidget> {
   Widget build(BuildContext context) {
     if (widget.audios.isEmpty) return const SizedBox.shrink();
 
-    final color = widget.accentColor ?? Colors.deepPurple;
+    final color = widget.accentColor ?? Theme.of(context).colorScheme.primary;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -156,6 +164,7 @@ class _AudioListWidgetState extends State<AudioListWidget> {
           separatorBuilder: (_, _) => const SizedBox(height: 8),
           itemBuilder: (context, index) {
             final audio = widget.audios[index];
+            final isSelected = widget.selectedIds.contains(audio.id);
             final isCurrent = _currentlyPlayingId == audio.id;
             final isPlaying = isCurrent && _playerState == PlayerState.playing;
 
@@ -164,191 +173,226 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                 : Duration(seconds: audio.durationSeconds);
             final displayPosition = isCurrent ? _position : Duration.zero;
 
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: isCurrent
-                    ? color.withValues(alpha: 0.1)
-                    : Colors.black.withValues(alpha: 0.03),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isCurrent
-                      ? color.withValues(alpha: 0.4)
-                      : Colors.grey.withValues(alpha: 0.2),
+            return GestureDetector(
+              onLongPress: widget.onItemLongPress == null
+                  ? null
+                  : () => widget.onItemLongPress!(index),
+              onTap: widget.selectionMode
+                  ? () => widget.onSelectionTap?.call(index)
+                  : null,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
                 ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      // Play / Pause Butonu
-                      InkWell(
-                        onTap: () => _playPause(audio),
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            color: color,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            color: Colors.white,
-                            size: 24,
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? color.withValues(alpha: 0.1)
+                      : isCurrent
+                      ? color.withValues(alpha: 0.1)
+                      : Colors.black.withValues(alpha: 0.03),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: isSelected
+                        ? color
+                        : isCurrent
+                        ? color.withValues(alpha: 0.4)
+                        : Theme.of(context).colorScheme.outlineVariant
+                              .withValues(alpha: 0.6),
+                    width: isSelected ? 2 : 1,
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        // Play / Pause Butonu
+                        InkWell(
+                          onTap: widget.selectionMode
+                              ? null
+                              : () => _playPause(audio),
+                          borderRadius: BorderRadius.circular(20),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: color,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              isPlaying
+                                  ? Icons.pause_rounded
+                                  : Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 24,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
+                        const SizedBox(width: 10),
 
-                      // Başlık & İkon
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  audio.isExternalFile
-                                      ? Icons.music_note_rounded
-                                      : Icons.mic_rounded,
-                                  size: 14,
-                                  color: color,
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    audio.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              isCurrent
-                                  ? '${_formatDuration(displayPosition)} / ${_formatDuration(displayDuration)}'
-                                  : (audio.durationSeconds > 0
-                                        ? _formatDuration(
-                                            Duration(
-                                              seconds: audio.durationSeconds,
-                                            ),
-                                          )
-                                        : (audio.isExternalFile
-                                              ? 'Ses Dosyası'
-                                              : 'Ses Kaydı')),
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Colors.grey.shade600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // Menü (⋮)
-                      PopupMenuButton<String>(
-                        icon: const Icon(
-                          Icons.more_vert,
-                          size: 20,
-                          color: Colors.grey,
-                        ),
-                        onSelected: (val) async {
-                          if (val == 'rename') {
-                            _showRenameDialog(index, audio);
-                          } else if (val == 'transfer') {
-                            widget.onTransfer?.call(index);
-                          } else if (val == 'delete') {
-                            if (isCurrent) await _audioPlayer.stop();
-                            widget.onDelete(index);
-                          }
-                        },
-                        itemBuilder: (ctx) => [
-                          const PopupMenuItem(
-                            value: 'rename',
-                            child: Row(
-                              children: [
-                                Icon(Icons.edit_outlined, size: 18),
-                                SizedBox(width: 8),
-                                Text('Yeniden Adlandır'),
-                              ],
-                            ),
-                          ),
-                          if (widget.onTransfer != null)
-                            const PopupMenuItem(
-                              value: 'transfer',
-                              child: Row(
+                        // Başlık & İkon
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
                                 children: [
                                   Icon(
-                                    Icons.drive_file_move_outlined,
-                                    size: 18,
+                                    audio.isExternalFile
+                                        ? Icons.music_note_rounded
+                                        : Icons.mic_rounded,
+                                    size: 14,
+                                    color: color,
                                   ),
-                                  SizedBox(width: 8),
-                                  Text('Başka Nota Kopyala / Taşı'),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      audio.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
                                 ],
                               ),
-                            ),
-                          const PopupMenuItem(
-                            value: 'delete',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.delete_outline,
-                                  size: 18,
-                                  color: Colors.redAccent,
+                              const SizedBox(height: 2),
+                              Text(
+                                isCurrent
+                                    ? '${_formatDuration(displayPosition)} / ${_formatDuration(displayDuration)}'
+                                    : (audio.durationSeconds > 0
+                                          ? _formatDuration(
+                                              Duration(
+                                                seconds: audio.durationSeconds,
+                                              ),
+                                            )
+                                          : (audio.isExternalFile
+                                                ? 'Ses Dosyası'
+                                                : 'Ses Kaydı')),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
                                 ),
-                                SizedBox(width: 8),
-                                Text(
-                                  'Sil',
-                                  style: TextStyle(color: Colors.redAccent),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
+                        ),
 
-                  // Oynatılıyorsa İlerleme Çubuğu
-                  if (isCurrent)
-                    SliderTheme(
-                      data: SliderTheme.of(context).copyWith(
-                        trackHeight: 2,
-                        thumbShape: const RoundSliderThumbShape(
-                          enabledThumbRadius: 5,
-                        ),
-                        overlayShape: const RoundSliderOverlayShape(
-                          overlayRadius: 10,
-                        ),
-                        activeTrackColor: color,
-                        thumbColor: color,
-                        inactiveTrackColor: color.withValues(alpha: 0.2),
-                      ),
-                      child: Slider(
-                        value: _duration.inMilliseconds > 0
-                            ? (_position.inMilliseconds /
-                                      _duration.inMilliseconds)
-                                  .clamp(0.0, 1.0)
-                            : 0.0,
-                        onChanged: (val) {
-                          final newPos = Duration(
-                            milliseconds: (val * _duration.inMilliseconds)
-                                .round(),
-                          );
-                          _audioPlayer.seek(newPos);
-                        },
-                      ),
+                        // Menü (⋮)
+                        if (widget.selectionMode)
+                          Icon(
+                            isSelected
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_unchecked_rounded,
+                            color: isSelected
+                                ? color
+                                : Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant,
+                          )
+                        else
+                          PopupMenuButton<String>(
+                            icon: Icon(
+                              Icons.more_vert,
+                              size: 20,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                            onSelected: (val) async {
+                              if (val == 'rename') {
+                                _showRenameDialog(index, audio);
+                              } else if (val == 'transfer') {
+                                widget.onTransfer?.call(index);
+                              } else if (val == 'delete') {
+                                if (isCurrent) await _audioPlayer.stop();
+                                widget.onDelete(index);
+                              }
+                            },
+                            itemBuilder: (ctx) => [
+                              const PopupMenuItem(
+                                value: 'rename',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.edit_outlined, size: 18),
+                                    SizedBox(width: 8),
+                                    Text('Yeniden Adlandır'),
+                                  ],
+                                ),
+                              ),
+                              if (widget.onTransfer != null)
+                                const PopupMenuItem(
+                                  value: 'transfer',
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.drive_file_move_outlined,
+                                        size: 18,
+                                      ),
+                                      SizedBox(width: 8),
+                                      Text('Başka Nota Kopyala / Taşı'),
+                                    ],
+                                  ),
+                                ),
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.delete_outline,
+                                      size: 18,
+                                      color: Colors.redAccent,
+                                    ),
+                                    SizedBox(width: 8),
+                                    Text(
+                                      'Sil',
+                                      style: TextStyle(color: Colors.redAccent),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
                     ),
-                ],
+
+                    // Oynatılıyorsa İlerleme Çubuğu
+                    if (isCurrent)
+                      SliderTheme(
+                        data: SliderTheme.of(context).copyWith(
+                          trackHeight: 2,
+                          thumbShape: const RoundSliderThumbShape(
+                            enabledThumbRadius: 5,
+                          ),
+                          overlayShape: const RoundSliderOverlayShape(
+                            overlayRadius: 10,
+                          ),
+                          activeTrackColor: color,
+                          thumbColor: color,
+                          inactiveTrackColor: color.withValues(alpha: 0.2),
+                        ),
+                        child: Slider(
+                          value: _duration.inMilliseconds > 0
+                              ? (_position.inMilliseconds /
+                                        _duration.inMilliseconds)
+                                    .clamp(0.0, 1.0)
+                              : 0.0,
+                          onChanged: (val) {
+                            final newPos = Duration(
+                              milliseconds: (val * _duration.inMilliseconds)
+                                  .round(),
+                            );
+                            _audioPlayer.seek(newPos);
+                          },
+                        ),
+                      ),
+                  ],
+                ),
               ),
             );
           },

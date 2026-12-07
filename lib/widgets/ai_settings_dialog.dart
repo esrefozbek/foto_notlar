@@ -103,10 +103,14 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      title: const Row(
+      title: Row(
         children: [
-          Icon(Icons.auto_awesome, color: Colors.deepPurple, size: 24),
-          SizedBox(width: 10),
+          Icon(
+            Icons.auto_awesome,
+            color: Theme.of(context).colorScheme.primary,
+            size: 24,
+          ),
+          const SizedBox(width: 10),
           Text(
             'Yapay Zeka (AI) Motoru',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
@@ -127,19 +131,22 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'Fotoğraflarda nesne tanıma (mavi kazak, çocuk, karpuz vb.), ses çözümleme ve akıllı arama motorunu yönetin.',
-                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     const SizedBox(height: 16),
 
                     // ── 1. Google Gemini Flash API Anahtarı ──
-                    const Text(
+                    Text(
                       '1. Çevrimiçi Gemini Flash (Önerilen & Ücretsiz)',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
-                        color: Colors.deepPurple,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -151,9 +158,9 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                         isDense: true,
                         prefixIcon: const Icon(Icons.key_rounded, size: 20),
                         suffixIcon: IconButton(
-                          icon: const Icon(
+                          icon: Icon(
                             Icons.save_rounded,
-                            color: Colors.deepPurple,
+                            color: Theme.of(context).colorScheme.primary,
                           ),
                           tooltip: 'Kaydet',
                           onPressed: _saveKey,
@@ -164,26 +171,32 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
+                    Text(
                       'Google AI Studio\'dan (aistudio.google.com) saniyeler içinde tamamen ücretsiz alabilirsiniz.',
-                      style: TextStyle(fontSize: 10, color: Colors.grey),
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     const SizedBox(height: 16),
                     const Divider(),
 
                     // ── 2. Çevrimdışı Model Güncelleme ──
-                    const Text(
+                    Text(
                       '2. Çevrimdışı Yerel Yapay Zeka',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
-                        color: Colors.black87,
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
+                    Text(
                       'İnternet veya API anahtarı olmadan yerel olarak fotoğrafları ve içerikleri sınıflandırır.',
-                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     OutlinedButton.icon(
@@ -202,18 +215,21 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                     const Divider(),
 
                     // ── 3. Toplu İndeksleme Butonu ──
-                    const Text(
+                    Text(
                       '3. Mevcut Notları Tara',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.bold,
-                        color: Colors.black87,
+                        color: Theme.of(context).colorScheme.onSurface,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
+                    Text(
                       'Önceden eklediğiniz tüm fotoğraflı ve sesli notları yapay zekaya taratıp akıllı aramaya hazır hale getirin.',
-                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
                     ),
                     const SizedBox(height: 8),
                     if (_isIndexing) ...[
@@ -221,15 +237,15 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                         value: _totalToIndex > 0
                             ? _indexedCount / _totalToIndex
                             : null,
-                        color: Colors.deepPurple,
+                        color: Theme.of(context).colorScheme.primary,
                       ),
                       const SizedBox(height: 6),
                       Text(
                         'İşleniyor: $_indexedCount / $_totalToIndex',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.bold,
-                          color: Colors.deepPurple,
+                          color: Theme.of(context).colorScheme.primary,
                         ),
                       ),
                     ] else
@@ -239,8 +255,12 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                           'Tüm Notları Yapay Zeka ile İndeksle',
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.deepPurple,
-                          foregroundColor: Colors.white,
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .primary,
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onPrimary,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(10),
                           ),
@@ -253,15 +273,16 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: Colors.deepPurple.withValues(alpha: 0.08),
+                          color: Theme.of(context).colorScheme.primary
+                              .withValues(alpha: 0.08),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
                           _statusMessage,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
-                            color: Colors.deepPurple,
+                            color: Theme.of(context).colorScheme.primary,
                           ),
                         ),
                       ),

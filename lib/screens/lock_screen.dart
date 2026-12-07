@@ -169,11 +169,15 @@ class _LockScreenState extends State<LockScreen> {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.fingerprint, color: Colors.deepPurple, size: 28),
-            SizedBox(width: 8),
-            Text('Parmak İzi ile Giriş'),
+            Icon(
+              Icons.fingerprint,
+              color: Theme.of(context).colorScheme.primary,
+              size: 28,
+            ),
+            const SizedBox(width: 8),
+            const Text('Parmak İzi ile Giriş'),
           ],
         ),
         content: const Text(
@@ -188,7 +192,9 @@ class _LockScreenState extends State<LockScreen> {
             child: const Text('Şimdilik Hayır'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.deepPurple),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.primary,
+            ),
             onPressed: () async {
               await SecurityService.setBiometricsEnabled(true);
               if (ctx.mounted) {
@@ -245,13 +251,15 @@ class _LockScreenState extends State<LockScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F8FC),
       appBar: widget.canCancel
           ? AppBar(
               backgroundColor: Colors.transparent,
               elevation: 0,
               leading: IconButton(
-                icon: const Icon(Icons.close, color: Colors.black87),
+                icon: Icon(
+                  Icons.close,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
                 onPressed: () => Navigator.pop(context, false),
               ),
             )
@@ -275,13 +283,14 @@ class _LockScreenState extends State<LockScreen> {
                     width: 72,
                     height: 72,
                     decoration: BoxDecoration(
-                      color: Colors.deepPurple.withValues(alpha: 0.1),
+                      color: Theme.of(context).colorScheme.primary
+                          .withValues(alpha: 0.1),
                       shape: BoxShape.circle,
                     ),
-                    child: const Icon(
+                    child: Icon(
                       Icons.lock_outline_rounded,
                       size: 38,
-                      color: Colors.deepPurple,
+                      color: Theme.of(context).colorScheme.primary,
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -289,17 +298,20 @@ class _LockScreenState extends State<LockScreen> {
                   // Başlık & Açıklama
                   Text(
                     _getTitle(),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 22,
                       fontWeight: FontWeight.bold,
-                      color: Colors.black87,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: 8),
                   Text(
                     _getSubtitle(),
                     textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                   const SizedBox(height: 28),
 
@@ -316,11 +328,12 @@ class _LockScreenState extends State<LockScreen> {
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: isFilled
-                              ? Colors.deepPurple
-                              : Colors.grey.shade300,
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.outlineVariant,
                           border: isFilled
                               ? Border.all(
-                                  color: Colors.deepPurple.shade300,
+                                  color: Theme.of(context).colorScheme.primary
+                                      .withValues(alpha: 0.65),
                                   width: 2,
                                 )
                               : null,
@@ -336,7 +349,7 @@ class _LockScreenState extends State<LockScreen> {
                     child: _errorMessage.isNotEmpty
                         ? Text(
                             _errorMessage,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Colors.redAccent,
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -389,7 +402,7 @@ class _LockScreenState extends State<LockScreen> {
                       widget.mode == LockScreenMode.unlock
                   ? _buildIconButton(
                       Icons.fingerprint,
-                      color: Colors.deepPurple,
+                      color: Theme.of(context).colorScheme.primary,
                       onTap: _authenticateBiometric,
                       tooltip: 'Parmak İzi ile Aç',
                     )
@@ -401,7 +414,7 @@ class _LockScreenState extends State<LockScreen> {
               // Geri Silme Tuşu
               _buildIconButton(
                 Icons.backspace_outlined,
-                color: Colors.grey.shade700,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
                 onTap: _onBackspace,
                 tooltip: 'Sil',
               ),
@@ -433,10 +446,10 @@ class _LockScreenState extends State<LockScreen> {
         alignment: Alignment.center,
         child: Text(
           label,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 26,
             fontWeight: FontWeight.w600,
-            color: Colors.black87,
+            color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
       ),

@@ -24,11 +24,23 @@ class NoteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cardColor = Color(note.colorValue);
+    final colorScheme = Theme.of(context).colorScheme;
+    final hasCustomNoteColor = note.colorValue != 0xFFFFFFFF;
+    final cardColor = hasCustomNoteColor
+        ? Color(note.colorValue)
+        : colorScheme.surface;
     final isDark =
         ThemeData.estimateBrightnessForColor(cardColor) == Brightness.dark;
-    final textColor = isDark ? Colors.white : Colors.black87;
-    final secondaryTextColor = isDark ? Colors.white70 : Colors.black54;
+    final textColor = hasCustomNoteColor
+        ? isDark
+              ? Colors.white
+              : Colors.black87
+        : colorScheme.onSurface;
+    final secondaryTextColor = hasCustomNoteColor
+        ? isDark
+              ? Colors.white70
+              : Colors.black54
+        : colorScheme.onSurfaceVariant;
 
     return GestureDetector(
       onLongPress: onLongPress,
@@ -39,8 +51,8 @@ class NoteCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(
             color: note.isPinned
-                ? Colors.deepPurple.withValues(alpha: 0.5)
-                : Colors.grey.withValues(alpha: 0.2),
+                ? colorScheme.primary.withValues(alpha: 0.5)
+                : colorScheme.outline.withValues(alpha: 0.2),
             width: note.isPinned ? 1.5 : 1,
           ),
         ),
@@ -86,8 +98,7 @@ class _CompactLayout extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (note.coverPath != null)
-          _ThumbnailBox(note: note),
+        if (note.coverPath != null) _ThumbnailBox(note: note),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.all(12.0),
@@ -163,10 +174,7 @@ class _GridLayout extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                NoteFileImage(
-                  path: note.coverPath!,
-                  fit: BoxFit.cover,
-                ),
+                NoteFileImage(path: note.coverPath!, fit: BoxFit.cover),
                 if (note.isPinned)
                   Positioned(
                     top: 6,
@@ -174,7 +182,8 @@ class _GridLayout extends StatelessWidget {
                     child: Container(
                       padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
-                        color: Colors.deepPurple.withValues(alpha: 0.85),
+                        color: Theme.of(context).colorScheme.primary
+                            .withValues(alpha: 0.85),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(
@@ -246,9 +255,7 @@ class _GridLayout extends StatelessWidget {
                 Expanded(
                   child: Text(
                     note.content,
-                    maxLines: note.coverPath != null
-                        ? 2
-                        : 4,
+                    maxLines: note.coverPath != null ? 2 : 4,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: secondaryTextColor),
                   ),
@@ -340,10 +347,10 @@ class _TitleRow extends StatelessWidget {
     return Row(
       children: [
         if (showPin) ...[
-          const Icon(
+          Icon(
             Icons.push_pin_rounded,
             size: 14,
-            color: Colors.deepPurple,
+            color: Theme.of(context).colorScheme.primary,
           ),
           const SizedBox(width: 4),
         ],

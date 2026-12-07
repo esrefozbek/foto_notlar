@@ -30,6 +30,29 @@ class NoteStorage {
     });
   }
 
+  static Future<void> exportSqliteDatabaseTo(String destination) {
+    return _synchronized(() async {
+      final repository = await _getRepository();
+      if (repository is! DriftNoteRepository) {
+        throw UnsupportedError(
+          'SQLite export is unavailable for this storage platform.',
+        );
+      }
+      await repository.exportSqliteDatabaseTo(destination);
+    });
+  }
+
+  static Future<T?> updateNotes<T>(T? Function(List<Note>) update) {
+    return _synchronized(() async {
+      final repository = await _getRepository();
+      final notes = await GetNotes(repository)();
+      final result = update(notes);
+      if (result == null) return null;
+      await SaveNotes(repository)(notes);
+      return result;
+    });
+  }
+
   static Future<bool> updateNoteById(
     String noteId,
     void Function(Note note) update,

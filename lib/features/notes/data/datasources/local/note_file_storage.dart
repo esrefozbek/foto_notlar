@@ -13,9 +13,14 @@ import 'indexed_db_file_store_stub.dart'
 
 const _webFilePrefix = 'indexeddb://';
 
+typedef MediaFileFingerprint = ({int sizeBytes, String sha256});
+
 class NoteFileStorage {
   @visibleForTesting
   static Future<Directory> Function()? documentsDirectoryOverride;
+  static final Map<String, MediaFileFingerprint> _fingerprintCache = {};
+  static final Map<MediaFileFingerprint, String> _pathByFingerprint = {};
+  static final Map<String, int> _webFileSizeCache = {};
 
   static Future<String> saveNoteText(String noteId, String content) async {
     final bytes = Uint8List.fromList(utf8.encode(content));
@@ -45,7 +50,9 @@ class NoteFileStorage {
     final normalizedExtension = _extension(extension, '');
     if (kIsWeb) {
       final key = _webPath(category, assetId, normalizedExtension);
+      _forgetFingerprint(key);
       await indexed_db.writeBytes(key, Uint8List.fromList(bytes));
+      _webFileSizeCache[key] = bytes.length;
       return key;
     }
 
@@ -158,10 +165,105 @@ class NoteFileStorage {
     return File(path).readAsBytes();
   }
 
+  static Future<int> fileSize(String path) async {
+    final cached = _fingerprintCache[path];
+    if (cached != null) {
+      if (path.startsWith(_webFilePrefix)) return cached.sizeBytes;
+      if (await File(path).exists()) return cached.sizeBytes;
+      _forgetFingerprint(path);
+      throw FileSystemException('Stored media was not found.', path);
+    }
+    if (path.startsWith(_webFilePrefix)) {
+      final cachedSize = _webFileSizeCache[path];
+      if (cachedSize != null) return cachedSize;
+      final size = (await indexed_db.readBytes(path)).length;
+      _webFileSizeCache[path] = size;
+      return size;
+    }
+    return File(path).length();
+  }
+
+  static Future<MediaFileFingerprint> fingerprintInput({
+    String? sourcePath,
+    List<int>? bytes,
+  }) async {
+    if (!kIsWeb && sourcePath != null && sourcePath.isNotEmpty) {
+      final source = File(sourcePath);
+      if (!await source.exists()) {
+        throw FileSystemException(
+          'Selected media file does not exist.',
+          sourcePath,
+        );
+      }
+      final digest = await sha256.bind(source.openRead()).first;
+      return (sizeBytes: await source.length(), sha256: digest.toString());
+    }
+    if (bytes == null) {
+      throw ArgumentError('Media bytes are required when no file path exists.');
+    }
+    return (sizeBytes: bytes.length, sha256: sha256.convert(bytes).toString());
+  }
+
+  static Future<MediaFileFingerprint> fingerprintPath(String path) async {
+    final cached = _fingerprintCache[path];
+    if (cached != null) return cached;
+
+    late final MediaFileFingerprint fingerprint;
+    if (path.startsWith(_webFilePrefix)) {
+      final bytes = await indexed_db.readBytes(path);
+      fingerprint = (
+        sizeBytes: bytes.length,
+        sha256: sha256.convert(bytes).toString(),
+      );
+    } else {
+      final file = File(path);
+      final size = await file.length();
+      final digest = await sha256.bind(file.openRead()).first;
+      fingerprint = (sizeBytes: size, sha256: digest.toString());
+    }
+    _fingerprintCache[path] = fingerprint;
+    if (path.startsWith(_webFilePrefix)) {
+      _webFileSizeCache[path] = fingerprint.sizeBytes;
+    }
+    _pathByFingerprint.putIfAbsent(fingerprint, () => path);
+    return fingerprint;
+  }
+
+  static String? cachedPathForFingerprint(MediaFileFingerprint fingerprint) =>
+      _pathByFingerprint[fingerprint];
+
+  static void rememberFingerprint(
+    String path,
+    MediaFileFingerprint fingerprint,
+  ) {
+    final previous = _fingerprintCache[path];
+    if (previous != null && previous != fingerprint) {
+      if (_pathByFingerprint[previous] == path) {
+        _pathByFingerprint.remove(previous);
+      }
+    }
+    _fingerprintCache[path] = fingerprint;
+    if (path.startsWith(_webFilePrefix)) {
+      _webFileSizeCache[path] = fingerprint.sizeBytes;
+    }
+    _pathByFingerprint.putIfAbsent(fingerprint, () => path);
+  }
+
+  static void _forgetFingerprint(String path) {
+    final fingerprint = _fingerprintCache.remove(path);
+    _webFileSizeCache.remove(path);
+    if (fingerprint != null && _pathByFingerprint[fingerprint] == path) {
+      _pathByFingerprint.remove(fingerprint);
+    }
+  }
+
   static Future<String> readText(String path) async =>
       utf8.decode(await readBytes(path));
 
   static Future<void> persistNoteContent(Note note) async {
+    if (note.textBlocks.isNotEmpty) {
+      note.content = combineNoteTextBlocks(note.textBlocks);
+    }
     note.contentFilePath = note.content.isEmpty
         ? ''
         : await saveNoteText(note.id, note.content);
@@ -180,6 +282,17 @@ class NoteFileStorage {
     }..remove('');
   }
 
+  static Set<String> mediaPathsForNotes(Iterable<Note> notes) {
+    return {
+      for (final note in notes) ...[
+        ...note.imagesFilePaths,
+        ...note.audios.map((item) => item.filePath),
+        ...note.documents.map((item) => item.filePath),
+        ...note.videos.map((item) => item.filePath),
+      ],
+    }..remove('');
+  }
+
   static Future<void> deleteUnreferenced(
     Set<String> previousPaths,
     Set<String> currentPaths,
@@ -189,6 +302,9 @@ class NoteFileStorage {
       await indexed_db.deleteKeys(
         unreferencedPaths.where((path) => path.startsWith(_webFilePrefix)),
       );
+      for (final path in unreferencedPaths) {
+        _forgetFingerprint(path);
+      }
       return;
     }
 
@@ -205,6 +321,7 @@ class NoteFileStorage {
         final file = File(path);
         if (await file.exists()) await file.delete();
       }
+      _forgetFingerprint(path);
     }
   }
 

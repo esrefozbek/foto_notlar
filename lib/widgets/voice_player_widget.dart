@@ -95,7 +95,7 @@ class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
   @override
   Widget build(BuildContext context) {
     final isPlaying = _playerState == PlayerState.playing;
-    final color = widget.accentColor ?? Colors.deepPurple;
+    final color = widget.accentColor ?? Theme.of(context).colorScheme.primary;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -149,7 +149,7 @@ class _VoicePlayerWidgetState extends State<VoicePlayerWidget> {
                       '${_formatDuration(_position)} / ${_formatDuration(_duration)}',
                       style: TextStyle(
                         fontSize: 11,
-                        color: Colors.grey.shade700,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],

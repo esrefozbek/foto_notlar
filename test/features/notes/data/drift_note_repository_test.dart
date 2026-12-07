@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:foto_notlar/features/notes/data/datasources/local/app_database.dart';
@@ -47,6 +48,29 @@ void main() {
       final loaded = (await repository.getAll()).single;
       expect(loaded.content, note.content);
       expect(loaded.contentFilePath, stored.contentFilePath);
+    },
+  );
+
+  test(
+    'stores multiple text block bodies and restores their aggregate',
+    () async {
+      final note = Note(
+        id: 'multi-block-note',
+        title: 'Several sections',
+        content: '',
+        createdAt: DateTime(2026),
+        updatedAt: DateTime(2026),
+        textBlocks: [
+          NoteTextBlock(id: 'one', title: 'One', content: 'First body'),
+          NoteTextBlock(id: 'two', title: 'Two', content: 'Second body'),
+        ],
+      );
+
+      await repository.saveAll([note]);
+
+      final loaded = (await repository.getAll()).single;
+      expect(loaded.textBlocks.map((block) => block.title), ['One', 'Two']);
+      expect(loaded.content, 'One\n\nFirst body\n\nTwo\n\nSecond body');
     },
   );
 
@@ -109,6 +133,39 @@ void main() {
       'pinned',
       'unpinned',
     ]);
+  });
+
+  test('exports a readable snapshot of the current SQLite database', () async {
+    final note = Note(
+      id: 'exported-note',
+      title: 'Exported note',
+      content: '',
+      createdAt: DateTime(2025),
+      updatedAt: DateTime(2025),
+    );
+    await database.notesDao.replaceAll([note]);
+    final destination =
+        '${filesDirectory.path}${Platform.pathSeparator}export.sqlite';
+
+    await database.exportSqliteDatabaseTo(destination);
+    final previousWarningSetting =
+        driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+    late final AppDatabase exportedDatabase;
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    try {
+      exportedDatabase = AppDatabase(NativeDatabase(File(destination)));
+    } finally {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases =
+          previousWarningSetting;
+    }
+    try {
+      expect(
+        (await exportedDatabase.notesDao.getAll()).single.title,
+        note.title,
+      );
+    } finally {
+      await exportedDatabase.close();
+    }
   });
 
   test('keeps shared media until the last note reference is removed', () async {

@@ -208,16 +208,21 @@ class _VoiceRecorderDialogState extends State<VoiceRecorderDialog>
               children: [
                 TextButton.icon(
                   onPressed: _cancelRecording,
-                  icon: const Icon(Icons.close, color: Colors.grey),
-                  label: const Text(
+                  icon: Icon(
+                    Icons.close,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  label: Text(
                     'Vazgeç',
-                    style: TextStyle(color: Colors.grey),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
                 if (_isRecording)
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.deepPurple,
+                      backgroundColor: Theme.of(context).colorScheme.primary,
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16),

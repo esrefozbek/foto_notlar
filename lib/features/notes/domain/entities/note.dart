@@ -212,6 +212,75 @@ class ChangeLogEntry {
   );
 }
 
+class NoteTextBlock {
+  final String id;
+  String title;
+  String content;
+  int titleColorValue;
+  int textColorValue;
+  String fontFamily;
+  double titleFontSize;
+  double fontSize;
+
+  NoteTextBlock({
+    required this.id,
+    required this.title,
+    required this.content,
+    this.titleColorValue = 0xFF512DA8,
+    this.textColorValue = 0xFF29252E,
+    this.fontFamily = 'default',
+    this.titleFontSize = 18,
+    this.fontSize = 16,
+  });
+
+  Map<String, dynamic> toMap() => {
+    'id': id,
+    'title': title,
+    'content': content,
+    'titleColorValue': titleColorValue,
+    'textColorValue': textColorValue,
+    'fontFamily': fontFamily,
+    'titleFontSize': titleFontSize,
+    'fontSize': fontSize,
+  };
+
+  factory NoteTextBlock.fromMap(Map<String, dynamic> map) => NoteTextBlock(
+    id: map['id'] ?? '',
+    title: map['title'] ?? '',
+    content: map['content'] ?? '',
+    titleColorValue: map['titleColorValue'] ?? 0xFF512DA8,
+    textColorValue: map['textColorValue'] ?? 0xFF29252E,
+    fontFamily: map['fontFamily'] ?? 'default',
+    titleFontSize: (map['titleFontSize'] as num?)?.toDouble() ?? 18,
+    fontSize: (map['fontSize'] as num?)?.toDouble() ?? 16,
+  );
+
+  NoteTextBlock copyWith({
+    String? id,
+    String? title,
+    String? content,
+    int? titleColorValue,
+    int? textColorValue,
+    String? fontFamily,
+    double? titleFontSize,
+    double? fontSize,
+  }) => NoteTextBlock(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    content: content ?? this.content,
+    titleColorValue: titleColorValue ?? this.titleColorValue,
+    textColorValue: textColorValue ?? this.textColorValue,
+    fontFamily: fontFamily ?? this.fontFamily,
+    titleFontSize: titleFontSize ?? this.titleFontSize,
+    fontSize: fontSize ?? this.fontSize,
+  );
+}
+
+String combineNoteTextBlocks(Iterable<NoteTextBlock> blocks) => blocks
+    .expand((block) => [block.title.trim(), block.content.trim()])
+    .where((text) => text.isNotEmpty)
+    .join('\n\n');
+
 // ─── Note ─────────────────────────────────────────────────────────────────────
 /// A note and its local file references.
 class Note {
@@ -232,6 +301,7 @@ class Note {
   int orderIndex;
   LocationItem? location;
   List<ChangeLogEntry> changeLogs;
+  List<NoteTextBlock> textBlocks;
   DateTime? reminderDateTime;
   String? aiVisualSummary;
   String? aiAudioTranscript;
@@ -255,6 +325,7 @@ class Note {
     this.orderIndex = 0,
     this.location,
     List<ChangeLogEntry>? changeLogs,
+    List<NoteTextBlock>? textBlocks,
     this.reminderDateTime,
     this.aiVisualSummary,
     this.aiAudioTranscript,
@@ -264,6 +335,7 @@ class Note {
        documents = documents ?? [],
        videos = videos ?? [],
        changeLogs = changeLogs ?? [],
+       textBlocks = textBlocks ?? [],
        aiKeywords = aiKeywords ?? [];
 
   bool get hasImages => imagesFilePaths.isNotEmpty;
@@ -304,6 +376,14 @@ class Note {
       '${aiVisualSummary ?? ''} ${aiAudioTranscript ?? ''} ${aiKeywords.join(' ')}'
           .toLowerCase();
 
+  void ensureLegacyTextBlock() {
+    if (textBlocks.isEmpty && content.trim().isNotEmpty) {
+      textBlocks.add(
+        NoteTextBlock(id: 'legacy-$id', title: '', content: content),
+      );
+    }
+  }
+
   Map<String, dynamic> toMap() => {
     'id': id,
     'title': title,
@@ -315,6 +395,7 @@ class Note {
     'audios': audios.map((a) => a.toMap()).toList(),
     'documents': documents.map((d) => d.toMap()).toList(),
     'videos': videos.map((v) => v.toMap()).toList(),
+    'textBlocks': textBlocks.map((block) => block.toMap()).toList(),
     'colorValue': colorValue,
     'fontFamily': fontFamily,
     'isPinned': isPinned,
@@ -328,9 +409,28 @@ class Note {
   };
 
   factory Note.fromMap(Map<String, dynamic> map) {
+    final noteId = map['id'] ?? '';
     final imagePaths = map['imagesFilePaths'] != null
         ? List<String>.from(map['imagesFilePaths'])
         : <String>[];
+    final rawTextBlocks = map['textBlocks'];
+    final textBlocks = rawTextBlocks is List
+        ? rawTextBlocks
+              .whereType<Map<String, dynamic>>()
+              .map(NoteTextBlock.fromMap)
+              .toList()
+        : <NoteTextBlock>[];
+    if (rawTextBlocks is! List &&
+        map['content'] is String &&
+        (map['content'] as String).trim().isNotEmpty) {
+      textBlocks.add(
+        NoteTextBlock(
+          id: 'legacy-$noteId',
+          title: '',
+          content: map['content'] as String,
+        ),
+      );
+    }
 
     final audios = (map['audios'] as List<dynamic>? ?? [])
         .map((item) => AudioItem.fromMap(item as Map<String, dynamic>))
@@ -360,7 +460,7 @@ class Note {
     }
 
     return Note(
-      id: map['id'] ?? '',
+      id: noteId,
       title: map['title'] ?? '',
       content: '',
       contentFilePath: map['contentFilePath'] ?? '',
@@ -371,6 +471,7 @@ class Note {
       audios: audios,
       documents: docs,
       videos: videos,
+      textBlocks: textBlocks,
       colorValue: map['colorValue'] ?? 0xFFFFFFFF,
       fontFamily: map['fontFamily'] ?? 'default',
       isPinned: map['isPinned'] ?? false,
