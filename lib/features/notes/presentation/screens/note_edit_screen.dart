@@ -1226,44 +1226,30 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             ),
           ],
         ),
-        if (_isReorderingTextBlocks)
-          ReorderableListView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            buildDefaultDragHandles: false,
-            proxyDecorator: (child, index, animation) {
-              final dragSurfaceColor = _selectedColor == 0xFFFFFFFF
-                  ? theme.scaffoldBackgroundColor
-                  : Color(_selectedColor);
-              return AnimatedBuilder(
-                animation: animation,
-                builder: (context, child) => Material(
-                  color: dragSurfaceColor,
-                  elevation: 6 * animation.value,
-                  shadowColor: Colors.black.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(14),
-                  clipBehavior: Clip.antiAlias,
-                  child: child,
-                ),
-                child: child,
-              );
-            },
-            itemCount: _textBlocks.length,
-            onReorderItem: (oldIndex, newIndex) {
-              setState(() {
-                final block = _textBlocks.removeAt(oldIndex);
-                _textBlocks.insert(newIndex, block);
-              });
-            },
-            itemBuilder: (context, index) =>
-                _buildTextBlockCard(_textBlocks[index], index),
+        if (_textBlocks.isEmpty)
+          OutlinedButton.icon(
+            onPressed: _addTextBlock,
+            icon: const Icon(Icons.notes_rounded),
+            label: const Text('İlk metin bölümünü ekle'),
           )
         else
           Column(
-            children: List.generate(
-              _textBlocks.length,
-              (index) => _buildTextBlockCard(_textBlocks[index], index),
-            ),
+            children: List.generate(_textBlocks.length, (index) {
+              return DragTarget<int>(
+                onWillAcceptWithDetails: (details) =>
+                    details.data != index &&
+                    details.data >= 0 &&
+                    details.data < _textBlocks.length,
+                onAcceptWithDetails: (details) {
+                  setState(() {
+                    final block = _textBlocks.removeAt(details.data);
+                    _textBlocks.insert(index, block);
+                  });
+                },
+                builder: (context, candidates, rejected) =>
+                    _buildTextBlockCard(_textBlocks[index], index),
+              );
+            }),
           ),
         const SizedBox(height: 8),
         Divider(
