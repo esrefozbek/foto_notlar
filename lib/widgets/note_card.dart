@@ -11,7 +11,7 @@ class NoteCard extends StatelessWidget {
     super.key,
     required this.note,
     required this.onTap,
-    required this.onDelete,
+    required this.onArchive,
     required this.onLongPress,
     this.isCompact = false,
   });
@@ -19,7 +19,7 @@ class NoteCard extends StatelessWidget {
   final Note note;
   final bool isCompact;
   final VoidCallback onTap;
-  final VoidCallback onDelete;
+  final VoidCallback onArchive;
   final VoidCallback onLongPress;
 
   @override
@@ -64,13 +64,13 @@ class NoteCard extends StatelessWidget {
                   note: note,
                   textColor: textColor,
                   secondaryTextColor: secondaryTextColor,
-                  onDelete: onDelete,
+                  onArchive: onArchive,
                 )
               : _GridLayout(
                   note: note,
                   textColor: textColor,
                   secondaryTextColor: secondaryTextColor,
-                  onDelete: onDelete,
+                  onArchive: onArchive,
                 ),
         ),
       ),
@@ -85,13 +85,13 @@ class _CompactLayout extends StatelessWidget {
     required this.note,
     required this.textColor,
     required this.secondaryTextColor,
-    required this.onDelete,
+    required this.onArchive,
   });
 
   final Note note;
   final Color textColor;
   final Color secondaryTextColor;
-  final VoidCallback onDelete;
+  final VoidCallback onArchive;
 
   @override
   Widget build(BuildContext context) {
@@ -133,9 +133,9 @@ class _CompactLayout extends StatelessWidget {
                       ).format(note.updatedAt),
                       style: TextStyle(fontSize: 11, color: secondaryTextColor),
                     ),
-                    _DeleteButton(
+                    _ArchiveButton(
                       secondaryTextColor: secondaryTextColor,
-                      onDelete: onDelete,
+                      onArchive: onArchive,
                     ),
                   ],
                 ),
@@ -155,13 +155,13 @@ class _GridLayout extends StatelessWidget {
     required this.note,
     required this.textColor,
     required this.secondaryTextColor,
-    required this.onDelete,
+    required this.onArchive,
   });
 
   final Note note;
   final Color textColor;
   final Color secondaryTextColor;
-  final VoidCallback onDelete;
+  final VoidCallback onArchive;
 
   @override
   Widget build(BuildContext context) {
@@ -268,9 +268,9 @@ class _GridLayout extends StatelessWidget {
                       DateFormat('d MMM yyyy', 'tr_TR').format(note.updatedAt),
                       style: TextStyle(fontSize: 10, color: secondaryTextColor),
                     ),
-                    _DeleteButton(
+                    _ArchiveButton(
                       secondaryTextColor: secondaryTextColor,
-                      onDelete: onDelete,
+                      onArchive: onArchive,
                     ),
                   ],
                 ),
@@ -462,21 +462,22 @@ class _Badge extends StatelessWidget {
   }
 }
 
-/// Silme ikonu butonu.
-class _DeleteButton extends StatelessWidget {
-  const _DeleteButton({
+/// Arşiv ikonu butonu.
+class _ArchiveButton extends StatelessWidget {
+  const _ArchiveButton({
     required this.secondaryTextColor,
-    required this.onDelete,
+    required this.onArchive,
   });
 
   final Color secondaryTextColor;
-  final VoidCallback onDelete;
+  final VoidCallback onArchive;
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
-      icon: Icon(Icons.delete_outline, size: 18, color: secondaryTextColor),
-      onPressed: onDelete,
+      tooltip: 'Arşive kaldır',
+      icon: Icon(Icons.archive_outlined, size: 18, color: secondaryTextColor),
+      onPressed: onArchive,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(),
     );

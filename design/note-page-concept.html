@@ -1,0 +1,208 @@
+<div id="note-page-concept" class="viz-dotted-background" aria-label="Foto Notlar sayfa taslağı">
+  <style>
+    #note-page-concept {
+      --np-bg: light-dark(#e8f4fc, #101a21);
+      --np-surface: light-dark(#f8fcff, #18252e);
+      --np-text: light-dark(#17242d, #edf5f9);
+      --np-muted: light-dark(#607581, #a8bac4);
+      --np-line: light-dark(#c8d8e1, #344650);
+      --np-accent: light-dark(#176b7b, #82d0dc);
+      --np-media: light-dark(#d7e8f1, #233945);
+      display: flex;
+      justify-content: center;
+      padding: 12px;
+      color: var(--np-text);
+      font: 400 15px/1.45 system-ui, sans-serif;
+    }
+    #note-page-concept * { box-sizing: border-box; }
+    #note-page-concept .phone {
+      width: min(100%, 390px);
+      overflow: hidden;
+      background: var(--np-bg);
+      border-radius: 26px;
+      box-shadow: 0 14px 38px #0002;
+    }
+    #note-page-concept .status {
+      display: flex;
+      justify-content: space-between;
+      padding: 10px 20px 4px;
+      color: var(--np-muted);
+      font-size: 12px;
+    }
+    #note-page-concept .appbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 16px;
+    }
+    #note-page-concept .app-title {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--np-text);
+      font: 500 19px system-ui, sans-serif;
+    }
+    #note-page-concept .icon-button {
+      display: grid;
+      place-items: center;
+      width: 42px;
+      height: 42px;
+      border: 0;
+      border-radius: 50%;
+      background: transparent;
+      color: var(--np-text);
+      font: inherit;
+    }
+    #note-page-concept .icon-button i { width: 20px; height: 20px; }
+    #note-page-concept .content {
+      padding: 4px 22px 16px;
+      background: var(--np-surface);
+      border-radius: 22px 22px 0 0;
+    }
+    #note-page-concept .meta {
+      padding: 16px 0 10px;
+      color: var(--np-muted);
+      font-size: 12px;
+    }
+    #note-page-concept .section-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 0 5px;
+    }
+    #note-page-concept .section-title {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--np-text);
+      font: 500 17px system-ui, sans-serif;
+    }
+    #note-page-concept .section-title::placeholder { color: var(--np-muted); }
+    #note-page-concept .section-menu { color: var(--np-muted); }
+    #note-page-concept .writing {
+      min-height: 72px;
+      padding: 3px 0 14px;
+      color: var(--np-muted);
+      font-size: 15px;
+    }
+    #note-page-concept .writing strong { color: var(--np-text); font-weight: 500; }
+    #note-page-concept .divider { height: 1px; background: var(--np-line); opacity: .8; }
+    #note-page-concept .add-section {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin: 10px 0 12px;
+      padding: 6px 0;
+      border: 0;
+      background: transparent;
+      color: var(--np-accent);
+      font: 500 14px system-ui, sans-serif;
+    }
+    #note-page-concept .media-label {
+      margin: 10px 0 8px;
+      color: var(--np-muted);
+      font-size: 13px;
+      font-weight: 500;
+    }
+    #note-page-concept .photos { display: flex; gap: 9px; overflow: hidden; }
+    #note-page-concept .photo {
+      display: grid;
+      place-items: center;
+      flex: 0 0 100px;
+      height: 84px;
+      border-radius: 12px;
+      background: linear-gradient(145deg, #b9d4df, #e1edf1 55%, #91b7c4);
+      color: #426776;
+    }
+    #note-page-concept .photo.add {
+      background: var(--np-media);
+      color: var(--np-muted);
+    }
+    #note-page-concept .video-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 9px 0;
+    }
+    #note-page-concept .video-thumb {
+      display: grid;
+      place-items: center;
+      flex: 0 0 66px;
+      height: 54px;
+      border-radius: 9px;
+      background: linear-gradient(140deg, #9eb9c5, #dce8e9 52%, #667e83);
+      color: #fff;
+    }
+    #note-page-concept .video-copy { flex: 1; min-width: 0; }
+    #note-page-concept .video-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+    #note-page-concept .video-sub { color: var(--np-muted); font-size: 12px; }
+    #note-page-concept .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 16px calc(9px + env(safe-area-inset-bottom));
+      background: var(--np-surface);
+      border-top: 1px solid var(--np-line);
+    }
+    #note-page-concept .tool {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 42px;
+      padding: 0 11px;
+      border: 1px solid var(--np-line);
+      border-radius: 12px;
+      background: transparent;
+      color: var(--np-text);
+      font: 500 13px system-ui, sans-serif;
+    }
+    #note-page-concept .swatch { width: 18px; height: 18px; border-radius: 50%; background: #b7dbea; border: 1px solid var(--np-line); }
+    #note-page-concept .home-indicator { width: 108px; height: 4px; margin: 0 auto 7px; border-radius: 9px; background: var(--np-muted); opacity: .7; }
+  </style>
+  <div class="phone">
+    <div class="status"><span>15:50 ◉ ···</span><span>LTE ▰ 62%</span></div>
+    <header class="appbar">
+      <input class="app-title" aria-label="Not başlığı" value="Seyahat notları" />
+      <button class="icon-button" aria-label="Hatırlatıcı"><i data-lucide="alarm-clock"></i></button>
+      <button class="icon-button" aria-label="Diğer işlemler"><i data-lucide="more-vertical"></i></button>
+      <button class="icon-button" aria-label="Kaydet"><i data-lucide="check"></i></button>
+    </header>
+    <main class="content">
+      <div class="meta">Son düzenleme · Bugün, 15:42</div>
+      <div class="section-head">
+        <input class="section-title" aria-label="Bölüm başlığı" value="Gidilecek yerler" />
+        <button class="icon-button section-menu" aria-label="Bölüm işlemleri"><i data-lucide="more-vertical"></i></button>
+      </div>
+      <div class="writing"><strong>Eski şehirde yürüyüş</strong><br />Sabah erken çık. Kahve için meydanın yakınındaki küçük dükkâna uğra.</div>
+      <div class="divider"></div>
+      <div class="section-head">
+        <input class="section-title" aria-label="Bölüm başlığı" placeholder="Bölüm başlığı ekle" />
+        <button class="icon-button section-menu" aria-label="Bölüm işlemleri"><i data-lucide="more-vertical"></i></button>
+      </div>
+      <div class="writing">Markdown destekli notunu yaz…</div>
+      <div class="divider"></div>
+      <button class="add-section"><i data-lucide="plus" aria-hidden="true"></i> Bölüm ekle</button>
+      <div class="media-label">Fotoğraflar</div>
+      <div class="photos">
+        <div class="photo" aria-label="Fotoğraf önizlemesi"><i data-lucide="image"></i></div>
+        <div class="photo add" aria-label="Fotoğraf ekle"><i data-lucide="camera"></i></div>
+      </div>
+      <div class="media-label">Videolar · 1</div>
+      <div class="video-row">
+        <div class="video-thumb" aria-label="Video thumbnail"><i data-lucide="play"></i></div>
+        <div class="video-copy"><div class="video-name">sahil-yolu.mp4</div><div class="video-sub">Video · 920 KB</div></div>
+        <button class="icon-button section-menu" aria-label="Video işlemleri"><i data-lucide="more-vertical"></i></button>
+      </div>
+    </main>
+    <footer class="toolbar">
+      <button class="tool"><i data-lucide="palette" aria-hidden="true"></i> Renk <span class="swatch"></span><i data-lucide="chevron-down" aria-hidden="true"></i></button>
+      <span style="flex:1"></span>
+      <button class="tool"><i data-lucide="plus" aria-hidden="true"></i> Medya</button>
+    </footer>
+    <div class="home-indicator"></div>
+  </div>
+</div>

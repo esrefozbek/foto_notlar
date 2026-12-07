@@ -219,6 +219,8 @@ class NoteTextBlock {
   int titleColorValue;
   int textColorValue;
   String fontFamily;
+  String titleFontFamily;
+  String textFontFamily;
   double titleFontSize;
   double fontSize;
 
@@ -229,9 +231,12 @@ class NoteTextBlock {
     this.titleColorValue = 0xFF512DA8,
     this.textColorValue = 0xFF29252E,
     this.fontFamily = 'default',
+    String? titleFontFamily,
+    String? textFontFamily,
     this.titleFontSize = 18,
     this.fontSize = 16,
-  });
+  }) : titleFontFamily = titleFontFamily ?? fontFamily,
+       textFontFamily = textFontFamily ?? fontFamily;
 
   Map<String, dynamic> toMap() => {
     'id': id,
@@ -240,6 +245,8 @@ class NoteTextBlock {
     'titleColorValue': titleColorValue,
     'textColorValue': textColorValue,
     'fontFamily': fontFamily,
+    'titleFontFamily': titleFontFamily,
+    'textFontFamily': textFontFamily,
     'titleFontSize': titleFontSize,
     'fontSize': fontSize,
   };
@@ -251,6 +258,10 @@ class NoteTextBlock {
     titleColorValue: map['titleColorValue'] ?? 0xFF512DA8,
     textColorValue: map['textColorValue'] ?? 0xFF29252E,
     fontFamily: map['fontFamily'] ?? 'default',
+    titleFontFamily:
+        (map['titleFontFamily'] ?? map['fontFamily'] ?? 'default') as String,
+    textFontFamily:
+        (map['textFontFamily'] ?? map['fontFamily'] ?? 'default') as String,
     titleFontSize: (map['titleFontSize'] as num?)?.toDouble() ?? 18,
     fontSize: (map['fontSize'] as num?)?.toDouble() ?? 16,
   );
@@ -262,6 +273,8 @@ class NoteTextBlock {
     int? titleColorValue,
     int? textColorValue,
     String? fontFamily,
+    String? titleFontFamily,
+    String? textFontFamily,
     double? titleFontSize,
     double? fontSize,
   }) => NoteTextBlock(
@@ -271,6 +284,8 @@ class NoteTextBlock {
     titleColorValue: titleColorValue ?? this.titleColorValue,
     textColorValue: textColorValue ?? this.textColorValue,
     fontFamily: fontFamily ?? this.fontFamily,
+    titleFontFamily: titleFontFamily ?? this.titleFontFamily,
+    textFontFamily: textFontFamily ?? this.textFontFamily,
     titleFontSize: titleFontSize ?? this.titleFontSize,
     fontSize: fontSize ?? this.fontSize,
   );
@@ -297,7 +312,9 @@ class Note {
   List<VideoItem> videos;
   int colorValue;
   String fontFamily;
+  int? pageTextColorValue;
   bool isPinned;
+  bool isArchived;
   int orderIndex;
   LocationItem? location;
   List<ChangeLogEntry> changeLogs;
@@ -321,7 +338,9 @@ class Note {
     List<VideoItem>? videos,
     this.colorValue = 0xFFFFFFFF,
     this.fontFamily = 'default',
+    this.pageTextColorValue,
     this.isPinned = false,
+    this.isArchived = false,
     this.orderIndex = 0,
     this.location,
     List<ChangeLogEntry>? changeLogs,
@@ -379,7 +398,12 @@ class Note {
   void ensureLegacyTextBlock() {
     if (textBlocks.isEmpty && content.trim().isNotEmpty) {
       textBlocks.add(
-        NoteTextBlock(id: 'legacy-$id', title: '', content: content),
+        NoteTextBlock(
+          id: 'legacy-$id',
+          title: '',
+          content: content,
+          fontFamily: fontFamily,
+        ),
       );
     }
   }
@@ -398,7 +422,9 @@ class Note {
     'textBlocks': textBlocks.map((block) => block.toMap()).toList(),
     'colorValue': colorValue,
     'fontFamily': fontFamily,
+    'pageTextColorValue': pageTextColorValue,
     'isPinned': isPinned,
+    'isArchived': isArchived,
     'orderIndex': orderIndex,
     'location': location?.toMap(),
     'changeLogs': changeLogs.map((c) => c.toMap()).toList(),
@@ -410,15 +436,24 @@ class Note {
 
   factory Note.fromMap(Map<String, dynamic> map) {
     final noteId = map['id'] ?? '';
+    final noteFontFamily = map['fontFamily'] as String? ?? 'default';
     final imagePaths = map['imagesFilePaths'] != null
         ? List<String>.from(map['imagesFilePaths'])
         : <String>[];
     final rawTextBlocks = map['textBlocks'];
     final textBlocks = rawTextBlocks is List
-        ? rawTextBlocks
-              .whereType<Map<String, dynamic>>()
-              .map(NoteTextBlock.fromMap)
-              .toList()
+        ? rawTextBlocks.whereType<Map<String, dynamic>>().map((rawBlock) {
+            final block = NoteTextBlock.fromMap(rawBlock);
+            if (!rawBlock.containsKey('titleFontFamily') &&
+                !rawBlock.containsKey('textFontFamily')) {
+              final legacyFont = block.fontFamily == 'default'
+                  ? noteFontFamily
+                  : block.fontFamily;
+              block.titleFontFamily = legacyFont;
+              block.textFontFamily = legacyFont;
+            }
+            return block;
+          }).toList()
         : <NoteTextBlock>[];
     if (rawTextBlocks is! List &&
         map['content'] is String &&
@@ -428,6 +463,7 @@ class Note {
           id: 'legacy-$noteId',
           title: '',
           content: map['content'] as String,
+          fontFamily: noteFontFamily,
         ),
       );
     }
@@ -473,8 +509,10 @@ class Note {
       videos: videos,
       textBlocks: textBlocks,
       colorValue: map['colorValue'] ?? 0xFFFFFFFF,
-      fontFamily: map['fontFamily'] ?? 'default',
+      fontFamily: noteFontFamily,
+      pageTextColorValue: (map['pageTextColorValue'] as num?)?.toInt(),
       isPinned: map['isPinned'] ?? false,
+      isArchived: map['isArchived'] ?? false,
       orderIndex: map['orderIndex'] ?? 0,
       location: location,
       changeLogs: changeLogs,
