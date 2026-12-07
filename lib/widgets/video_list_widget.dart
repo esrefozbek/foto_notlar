@@ -18,6 +18,7 @@ class VideoListWidget extends StatelessWidget {
   final Function(int index, String newName) onRename;
   final Function(int index)? onTransfer;
   final Function(int index)? onGenerateThumbnail;
+  final Color? accentColor;
   final bool selectionMode;
   final Set<String> selectedIds;
   final ValueChanged<int>? onItemLongPress;
@@ -30,6 +31,7 @@ class VideoListWidget extends StatelessWidget {
     required this.onRename,
     this.onTransfer,
     this.onGenerateThumbnail,
+    this.accentColor,
     this.selectionMode = false,
     this.selectedIds = const {},
     this.onItemLongPress,
@@ -107,21 +109,22 @@ class VideoListWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (videos.isEmpty) return const SizedBox.shrink();
-    final accentColor = Theme.of(context).colorScheme.primary;
+    final accentColor =
+        this.accentColor ?? Theme.of(context).colorScheme.primary;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Icon(Icons.videocam_rounded, size: 20, color: Colors.red),
+            Icon(Icons.videocam_rounded, size: 20, color: accentColor),
             const SizedBox(width: 6),
             Text(
               'Videolar (${videos.length})',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.bold,
-                color: Colors.red,
+                color: accentColor,
               ),
             ),
           ],
@@ -258,12 +261,12 @@ class VideoListWidget extends StatelessWidget {
                                     color: Colors.red.withValues(alpha: 0.15),
                                     borderRadius: BorderRadius.circular(4),
                                   ),
-                                  child: const Text(
+                                  child: Text(
                                     'MP4 / VİDEO',
                                     style: TextStyle(
                                       fontSize: 9,
                                       fontWeight: FontWeight.bold,
-                                      color: Colors.red,
+                                      color: accentColor,
                                     ),
                                   ),
                                 ),

@@ -8,6 +8,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:google_fonts/google_fonts_lite.dart';
 
 import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
@@ -21,9 +23,11 @@ import '../../../../widgets/ai_settings_dialog.dart';
 import '../../../../widgets/app_theme_settings_dialog.dart';
 import '../../../../widgets/backup_password_dialog.dart';
 import '../../../../widgets/note_card.dart';
+import '../../../../widgets/search_appearance_dialog.dart';
 import '../../../../widgets/voice_recorder_dialog.dart';
 import '../../../../screens/lock_screen.dart';
 import 'note_edit_screen.dart';
+import 'archive_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -39,6 +43,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isGridView = true;
   bool _isReorderMode = false;
   String _searchQuery = '';
+  String _searchFontFamily = 'default';
+  int? _searchTextColorValue;
   final TextEditingController _searchController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
 
@@ -46,6 +52,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadNotes();
+    _loadSearchAppearance();
   }
 
   @override
@@ -66,6 +73,73 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  Future<void> _loadSearchAppearance() async {
+    final preferences = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _searchFontFamily =
+          preferences.getString('home_search_font_family') ?? 'default';
+      _searchTextColorValue = preferences.getInt('home_search_text_color');
+    });
+  }
+
+  Future<void> _showSearchAppearance() async {
+    final choice = await showDialog<SearchAppearanceChoice>(
+      context: context,
+      builder: (_) => SearchAppearanceDialog(
+        initialFontFamily: _searchFontFamily,
+        initialColorValue: _searchTextColorValue,
+      ),
+    );
+    if (choice == null || !mounted) return;
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString('home_search_font_family', choice.fontFamily);
+    if (choice.colorValue == null) {
+      await preferences.remove('home_search_text_color');
+    } else {
+      await preferences.setInt('home_search_text_color', choice.colorValue!);
+    }
+    if (!mounted) return;
+    setState(() {
+      _searchFontFamily = choice.fontFamily;
+      _searchTextColorValue = choice.colorValue;
+    });
+  }
+
+  Future<void> _openArchive() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => const ArchiveScreen()),
+    );
+    if (mounted) await _loadNotes();
+  }
+
+  Future<void> _archiveNote(Note note) async {
+    setState(() {
+      note.isArchived = true;
+      _applyFilter();
+    });
+    await NoteStorage.saveNotes(_allNotes);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('“${note.title}” arşive kaldırıldı.'),
+        action: SnackBarAction(
+          label: 'Geri al',
+          onPressed: () => _restoreArchivedNote(note),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _restoreArchivedNote(Note note) async {
+    setState(() {
+      note.isArchived = false;
+      _applyFilter();
+    });
+    await NoteStorage.saveNotes(_allNotes);
+  }
+
   /// Sıralama: pinliler üstte → orderIndex → güncellenme tarihi
   void _sortNotes(List<Note> notes) {
     notes.sort((a, b) {
@@ -78,11 +152,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _applyFilter() {
+    final activeNotes = _allNotes.where((note) => !note.isArchived);
     if (_searchQuery.trim().isEmpty) {
-      _filteredNotes = List.from(_allNotes);
+      _filteredNotes = activeNotes.toList();
     } else {
       final q = _searchQuery.toLowerCase();
-      _filteredNotes = _allNotes.where((note) {
+      _filteredNotes = activeNotes.where((note) {
         return note.title.toLowerCase().contains(q) ||
             note.content.toLowerCase().contains(q) ||
             note.documents.any((d) => d.name.toLowerCase().contains(q)) ||
@@ -122,7 +197,7 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute(
         builder: (context) => NoteEditScreen(
           note: note,
-          navigationNotes: List<Note>.from(_allNotes),
+          navigationNotes: _allNotes.where((item) => !item.isArchived).toList(),
         ),
       ),
     );
@@ -243,23 +318,19 @@ class _HomeScreenState extends State<HomeScreen> {
       final targetIndex = newIndex.clamp(0, _filteredNotes.length);
       _filteredNotes.insert(targetIndex, note);
 
-      if (_searchQuery.trim().isEmpty) {
-        _allNotes = List.from(_filteredNotes);
-      } else {
-        final visibleIds = _filteredNotes.map((n) => n.id).toSet();
-        final slotIndices = <int>[];
-        for (int i = 0; i < _allNotes.length; i++) {
-          if (visibleIds.contains(_allNotes[i].id)) {
-            slotIndices.add(i);
-          }
+      final visibleIds = _filteredNotes.map((n) => n.id).toSet();
+      final slotIndices = <int>[];
+      for (int i = 0; i < _allNotes.length; i++) {
+        if (visibleIds.contains(_allNotes[i].id)) {
+          slotIndices.add(i);
         }
-        for (
-          int i = 0;
-          i < slotIndices.length && i < _filteredNotes.length;
-          i++
-        ) {
-          _allNotes[slotIndices[i]] = _filteredNotes[i];
-        }
+      }
+      for (
+        int i = 0;
+        i < slotIndices.length && i < _filteredNotes.length;
+        i++
+      ) {
+        _allNotes[slotIndices[i]] = _filteredNotes[i];
       }
 
       for (int i = 0; i < _allNotes.length; i++) {
@@ -1233,6 +1304,12 @@ class _HomeScreenState extends State<HomeScreen> {
   // ─────────────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
+    final searchTextColor = _searchTextColorValue == null
+        ? Theme.of(context).colorScheme.onSurface
+        : Color(_searchTextColorValue!);
+    final searchTextStyle = _searchFontFamily == 'default'
+        ? TextStyle(color: searchTextColor)
+        : GoogleFontsLite.getFont(_searchFontFamily, color: searchTextColor);
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -1278,6 +1355,17 @@ class _HomeScreenState extends State<HomeScreen> {
               _isReorderMode = false;
             }),
           ),
+          IconButton(
+            icon: Badge(
+              isLabelVisible: _allNotes.any((note) => note.isArchived),
+              label: Text(
+                '${_allNotes.where((note) => note.isArchived).length}',
+              ),
+              child: const Icon(Icons.archive_outlined),
+            ),
+            tooltip: 'Arşiv',
+            onPressed: _openArchive,
+          ),
           PopupMenuButton<String>(
             tooltip: 'Güvenlik ve yedekleme',
             icon: const Icon(Icons.shield_outlined),
@@ -1288,6 +1376,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     context: context,
                     builder: (context) => const AppThemeSettingsDialog(),
                   );
+                  break;
+                case 'searchAppearance':
+                  _showSearchAppearance();
                   break;
                 case 'security':
                   _showSecuritySettings();
@@ -1309,6 +1400,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: ListTile(
                   leading: Icon(Icons.palette_outlined),
                   title: Text('Tema ve renkler'),
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              PopupMenuItem(
+                value: 'searchAppearance',
+                child: ListTile(
+                  leading: Icon(Icons.manage_search_rounded),
+                  title: Text('Arama görünümü'),
                   contentPadding: EdgeInsets.zero,
                 ),
               ),
@@ -1353,38 +1452,60 @@ class _HomeScreenState extends State<HomeScreen> {
           // Arama çubuğu
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: TextField(
-              controller: _searchController,
-              decoration: InputDecoration(
-                hintText: 'Metin, foto veya seste ara (AI destekli)...',
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() {
-                            _searchQuery = '';
-                            _applyFilter();
-                          });
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: Theme.of(context).cardColor,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
+            child: Container(
+              decoration: BoxDecoration(
+                color: Theme.of(context).cardColor,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: Theme.of(context).colorScheme.outlineVariant
+                      .withValues(alpha: 0.45),
                 ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.055),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
               ),
-              onChanged: (v) => setState(() {
-                _searchQuery = v;
-                _applyFilter();
-              }),
+              child: TextField(
+                controller: _searchController,
+                style: searchTextStyle,
+                decoration: InputDecoration(
+                  hintText: 'Metin, foto veya seste ara (AI destekli)...',
+                  hintStyle: searchTextStyle.copyWith(
+                    color: searchTextColor.withValues(alpha: 0.68),
+                  ),
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    color: searchTextColor.withValues(alpha: 0.82),
+                  ),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: Icon(Icons.clear, color: searchTextColor),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() {
+                              _searchQuery = '';
+                              _applyFilter();
+                            });
+                          },
+                        )
+                      : null,
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                ),
+                onChanged: (v) => setState(() {
+                  _searchQuery = v;
+                  _applyFilter();
+                }),
+              ),
             ),
           ),
 
@@ -1559,6 +1680,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return ReorderableListView.builder(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       itemCount: _filteredNotes.length,
+      buildDefaultDragHandles: false,
       onReorderItem: (oldIndex, newIndex) => _onReorder(oldIndex, newIndex),
       itemBuilder: (context, index) {
         final note = _filteredNotes[index];
@@ -1579,28 +1701,53 @@ class _HomeScreenState extends State<HomeScreen> {
                 horizontal: 16,
                 vertical: 4,
               ),
-              leading: Icon(
-                note.isPinned
-                    ? Icons.push_pin_rounded
-                    : Icons.drag_handle_rounded,
-                color: note.isPinned
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              leading: ReorderableDragStartListener(
+                index: index,
+                child: SizedBox(
+                  width: 40,
+                  height: 48,
+                  child: Icon(
+                    Icons.drag_indicator_rounded,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
-              title: Text(
-                note.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.bold),
+              title: Row(
+                children: [
+                  if (note.isPinned) ...[
+                    Icon(
+                      Icons.push_pin_rounded,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                  Expanded(
+                    child: Text(
+                      note.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
               ),
               subtitle: Text(
                 note.content,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              trailing: Icon(
-                Icons.drag_indicator_rounded,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              trailing: IconButton(
+                tooltip: note.isPinned ? 'Sabitlemeyi kaldır' : 'Notu sabitle',
+                onPressed: () => _togglePin(note),
+                icon: Icon(
+                  note.isPinned
+                      ? Icons.push_pin_rounded
+                      : Icons.push_pin_outlined,
+                  color: note.isPinned
+                      ? Theme.of(context).colorScheme.primary
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ),
@@ -1652,7 +1799,7 @@ class _HomeScreenState extends State<HomeScreen> {
       note: note,
       isCompact: isCompact,
       onTap: () => _editNote(note),
-      onDelete: () => _deleteNote(note),
+      onArchive: () => _archiveNote(note),
       onLongPress: () => _showNoteOptions(note),
     );
   }
@@ -1710,6 +1857,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   _togglePin(note);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.archive_outlined),
+                title: const Text('Arşive kaldır'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _archiveNote(note);
                 },
               ),
               ListTile(

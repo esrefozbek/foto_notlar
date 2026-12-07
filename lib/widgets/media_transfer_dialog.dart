@@ -77,6 +77,15 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
                     ) ||
                     n.content.toLowerCase().contains(
                       _searchQuery.toLowerCase(),
+                    ) ||
+                    n.textBlocks.any(
+                      (block) =>
+                          block.title.toLowerCase().contains(
+                            _searchQuery.toLowerCase(),
+                          ) ||
+                          block.content.toLowerCase().contains(
+                            _searchQuery.toLowerCase(),
+                          ),
                     ),
               )
               .toList();
