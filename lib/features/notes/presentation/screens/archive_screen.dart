@@ -17,18 +17,19 @@ class ArchiveScreen extends StatefulWidget {
 class _ArchiveScreenState extends State<ArchiveScreen> {
   bool _isLoading = true;
   List<Note> _archivedNotes = [];
-  String? _appBackgroundImagePath;
+  String? _appBackgroundImagePath = AppBackgroundService.cachedHomePath;
   BackgroundDisplaySettings _backgroundSettings =
+      AppBackgroundService.cachedHomeDisplaySettings ??
       const BackgroundDisplaySettings();
 
   @override
   void initState() {
     super.initState();
     _loadArchivedNotes();
-    _loadBackground();
+    _loadAppBackground();
   }
 
-  Future<void> _loadBackground() async {
+  Future<void> _loadAppBackground() async {
     final path = await AppBackgroundService.loadHomePath();
     final settings = await AppBackgroundService.loadDisplaySettings(
       lockScreen: false,
@@ -166,15 +167,7 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                     final preview = note.content.trim().isNotEmpty
                         ? note.content
                         : combineNoteTextBlocks(note.textBlocks);
-                    final cardImagePath =
-                        note.backgroundImagePath ?? _appBackgroundImagePath;
-                    final cardSettings = note.hasCustomBackgroundAppearance
-                        ? BackgroundDisplaySettings(
-                            opacity: note.backgroundImageOpacity,
-                            fit: note.backgroundImageFit,
-                            alignment: note.backgroundImageAlignment,
-                          )
-                        : _backgroundSettings;
+                    final cardImagePath = note.backgroundImagePath;
                     final cardColor = note.colorValue == 0xFFFFFFFF
                         ? Theme.of(context).colorScheme.surface
                         : Color(note.colorValue);
@@ -187,15 +180,17 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
                           if (cardImagePath != null)
                             Positioned.fill(
                               child: Opacity(
-                                opacity: cardSettings.opacity,
+                                opacity: note.backgroundImageOpacity,
                                 child: NoteFileImage(
                                   path: cardImagePath,
-                                  fit: switch (cardSettings.fit) {
+                                  fit: switch (note.backgroundImageFit) {
                                     'contain' => BoxFit.contain,
                                     'fill' => BoxFit.fill,
                                     _ => BoxFit.cover,
                                   },
-                                  alignment: switch (cardSettings.alignment) {
+                                  alignment: switch (
+                                    note.backgroundImageAlignment
+                                  ) {
                                     'top' => Alignment.topCenter,
                                     'bottom' => Alignment.bottomCenter,
                                     _ => Alignment.center,

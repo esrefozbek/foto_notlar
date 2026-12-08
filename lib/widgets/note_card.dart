@@ -3,7 +3,6 @@ import 'package:intl/intl.dart';
 import 'package:google_fonts/google_fonts_lite.dart';
 
 import '../models/note.dart';
-import '../services/app_background_service.dart';
 import 'note_file_image.dart';
 
 TextStyle _noteFontStyle(String family, {required TextStyle base}) {
@@ -45,16 +44,7 @@ class NoteCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final backgroundPath =
-        note.backgroundImagePath ?? AppBackgroundService.cachedHomePath;
-    final backgroundSettings = note.hasCustomBackgroundAppearance
-        ? BackgroundDisplaySettings(
-            opacity: note.backgroundImageOpacity,
-            fit: note.backgroundImageFit,
-            alignment: note.backgroundImageAlignment,
-          )
-        : AppBackgroundService.cachedHomeDisplaySettings ??
-              const BackgroundDisplaySettings();
+    final backgroundPath = note.backgroundImagePath;
     final colorScheme = Theme.of(context).colorScheme;
     final hasCustomNoteColor = note.colorValue != 0xFFFFFFFF;
     final cardColor = hasCustomNoteColor
@@ -96,15 +86,15 @@ class NoteCard extends StatelessWidget {
               if (backgroundPath != null)
                 Positioned.fill(
                   child: Opacity(
-                    opacity: backgroundSettings.opacity,
+                    opacity: note.backgroundImageOpacity,
                     child: NoteFileImage(
                       path: backgroundPath,
-                      fit: switch (backgroundSettings.fit) {
+                      fit: switch (note.backgroundImageFit) {
                         'contain' => BoxFit.contain,
                         'fill' => BoxFit.fill,
                         _ => BoxFit.cover,
                       },
-                      alignment: switch (backgroundSettings.alignment) {
+                      alignment: switch (note.backgroundImageAlignment) {
                         'top' => Alignment.topCenter,
                         'bottom' => Alignment.bottomCenter,
                         _ => Alignment.center,

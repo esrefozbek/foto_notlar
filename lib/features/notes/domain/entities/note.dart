@@ -308,6 +308,7 @@ class Note {
   List<String> imagesFilePaths;
   String? coverThumbnailPath;
   String? backgroundImagePath;
+  bool hideAppBackground;
   double backgroundImageOpacity;
   String backgroundImageFit;
   String backgroundImageAlignment;
@@ -344,6 +345,7 @@ class Note {
     List<String>? imagesFilePaths,
     this.coverThumbnailPath,
     this.backgroundImagePath,
+    this.hideAppBackground = false,
     this.backgroundImageOpacity = 0.18,
     this.backgroundImageFit = 'cover',
     this.backgroundImageAlignment = 'center',
@@ -437,6 +439,7 @@ class Note {
     'imagesFilePaths': imagesFilePaths,
     'coverThumbnailPath': coverThumbnailPath,
     'backgroundImagePath': backgroundImagePath,
+    'hideAppBackground': hideAppBackground,
     'backgroundImageOpacity': backgroundImageOpacity,
     'backgroundImageFit': backgroundImageFit,
     'backgroundImageAlignment': backgroundImageAlignment,
@@ -535,6 +538,7 @@ class Note {
       imagesFilePaths: imagePaths,
       coverThumbnailPath: map['coverThumbnailPath'] as String?,
       backgroundImagePath: map['backgroundImagePath'] as String?,
+      hideAppBackground: map['hideAppBackground'] as bool? ?? false,
       backgroundImageOpacity:
           (map['backgroundImageOpacity'] as num?)?.toDouble() ?? 0.18,
       backgroundImageFit: map['backgroundImageFit'] as String? ?? 'cover',

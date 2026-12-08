@@ -2061,6 +2061,8 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         Scaffold(
+          extendBody: true,
+          extendBodyBehindAppBar: true,
           backgroundColor: hasAppBackground
               ? Colors.transparent
               : Theme.of(context).scaffoldBackgroundColor,
@@ -2247,70 +2249,9 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
-          body: Column(
+          body: Stack(
             children: [
-              // Arama çubuğu
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).cardColor,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: Theme.of(context).colorScheme.outlineVariant
-                          .withValues(alpha: 0.45),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.055),
-                        blurRadius: 10,
-                        offset: const Offset(0, 3),
-                      ),
-                    ],
-                  ),
-                  child: TextField(
-                    controller: _searchController,
-                    style: searchTextStyle,
-                    decoration: InputDecoration(
-                      hintText: 'Metin, foto veya seste ara (AI destekli)...',
-                      hintStyle: searchTextStyle.copyWith(
-                        color: searchTextColor.withValues(alpha: 0.68),
-                      ),
-                      prefixIcon: Icon(
-                        Icons.search_rounded,
-                        color: searchTextColor.withValues(alpha: 0.82),
-                      ),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: Icon(Icons.clear, color: searchTextColor),
-                              onPressed: () {
-                                _searchController.clear();
-                                setState(() {
-                                  _searchQuery = '';
-                                  _applyFilter();
-                                });
-                              },
-                            )
-                          : null,
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                    ),
-                    onChanged: (v) => setState(() {
-                      _searchQuery = v;
-                      _applyFilter();
-                    }),
-                  ),
-                ),
-              ),
-
-              // Notlar
-              Expanded(
+              Positioned.fill(
                 child: _isLoading
                     ? const Center(child: CircularProgressIndicator())
                     : _filteredNotes.isEmpty
@@ -2318,6 +2259,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     : _isReorderMode
                     ? _buildReorderList()
                     : (_isGridView ? _buildGridView() : _buildListView()),
+              ),
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + kToolbarHeight,
+                left: 0,
+                right: 0,
+                child: _buildSearchBar(searchTextColor, searchTextStyle),
               ),
             ],
           ),
@@ -2485,9 +2432,32 @@ class _HomeScreenState extends State<HomeScreen> {
   // ── Sürükle-bırak ─────────────────────────────────────────────────────────
   Widget _buildReorderList() {
     return ReorderableListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      primary: false,
+      padding: EdgeInsets.fromLTRB(
+        16,
+        MediaQuery.paddingOf(context).top + kToolbarHeight + 72,
+        16,
+        128,
+      ),
       itemCount: _filteredNotes.length,
       buildDefaultDragHandles: false,
+      proxyDecorator: (child, index, animation) {
+        return AnimatedBuilder(
+          animation: animation,
+          builder: (context, child) {
+            final scale =
+                1.0 + (0.02 * Curves.easeInOut.transform(animation.value));
+            return Transform.scale(
+              scale: scale,
+              child: Material(
+                type: MaterialType.transparency,
+                child: child,
+              ),
+            );
+          },
+          child: child,
+        );
+      },
       onReorderItem: (oldIndex, newIndex) => _onReorder(oldIndex, newIndex),
       itemBuilder: (context, index) {
         final note = _filteredNotes[index];
@@ -2573,7 +2543,13 @@ class _HomeScreenState extends State<HomeScreen> {
             ? 3
             : 2;
         return GridView.builder(
-          padding: const EdgeInsets.all(12),
+          primary: false,
+          padding: EdgeInsets.fromLTRB(
+            12,
+            MediaQuery.paddingOf(context).top + kToolbarHeight + 72,
+            12,
+            128,
+          ),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: crossAxisCount,
             crossAxisSpacing: 12,
@@ -2591,7 +2567,13 @@ class _HomeScreenState extends State<HomeScreen> {
   // ── List ──────────────────────────────────────────────────────────────────
   Widget _buildListView() {
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      primary: false,
+      padding: EdgeInsets.fromLTRB(
+        16,
+        MediaQuery.paddingOf(context).top + kToolbarHeight + 72,
+        16,
+        128,
+      ),
       itemCount: _filteredNotes.length,
       itemBuilder: (context, index) => Padding(
         padding: const EdgeInsets.only(bottom: 12.0),
@@ -2609,6 +2591,67 @@ class _HomeScreenState extends State<HomeScreen> {
       onTap: () => _editNote(note),
       onArchive: () => _archiveNote(note),
       onLongPress: () => _showNoteOptions(note),
+    );
+  }
+
+  Widget _buildSearchBar(Color searchTextColor, TextStyle searchTextStyle) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Container(
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant
+                .withValues(alpha: 0.45),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.055),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: TextField(
+          controller: _searchController,
+          style: searchTextStyle,
+          decoration: InputDecoration(
+            hintText: 'Metin, foto veya seste ara (AI destekli)...',
+            hintStyle: searchTextStyle.copyWith(
+              color: searchTextColor.withValues(alpha: 0.68),
+            ),
+            prefixIcon: Icon(
+              Icons.search_rounded,
+              color: searchTextColor.withValues(alpha: 0.82),
+            ),
+            suffixIcon: _searchQuery.isNotEmpty
+                ? IconButton(
+                    icon: Icon(Icons.clear, color: searchTextColor),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() {
+                        _searchQuery = '';
+                        _applyFilter();
+                      });
+                    },
+                  )
+                : null,
+            filled: false,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 12,
+            ),
+          ),
+          onChanged: (value) => setState(() {
+            _searchQuery = value;
+            _applyFilter();
+          }),
+        ),
+      ),
     );
   }
 

@@ -16,7 +16,6 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
 import '../../../../services/note_storage.dart';
-import '../../../../services/app_background_service.dart';
 import '../../../../widgets/audio_list_widget.dart';
 import '../../../../widgets/document_list_widget.dart';
 import '../../../../widgets/media_transfer_dialog.dart';
@@ -27,6 +26,7 @@ import '../../../../widgets/location_picker_widget.dart';
 import '../../../../widgets/note_file_image.dart';
 import '../../../../services/ai_service.dart';
 import '../../../../services/alarm_service.dart';
+import '../../../../services/app_background_service.dart';
 import '../../../../services/media_import_service.dart';
 import '../../../../services/media_thumbnail_service.dart';
 
@@ -500,14 +500,18 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   LocationItem? _location;
   String? _coverThumbnailPath;
   String? _backgroundImagePath;
+  bool _hideAppBackground = false;
+  String? _appBackgroundImagePath = AppBackgroundService.cachedHomePath;
+  double _appBackgroundOpacity =
+      AppBackgroundService.cachedHomeDisplaySettings?.opacity ?? 0.18;
+  String _appBackgroundFit =
+      AppBackgroundService.cachedHomeDisplaySettings?.fit ?? 'cover';
+  String _appBackgroundAlignment =
+      AppBackgroundService.cachedHomeDisplaySettings?.alignment ?? 'center';
   double _noteBackgroundOpacity = 0.18;
   String _noteBackgroundFit = 'cover';
   String _noteBackgroundAlignment = 'center';
   bool _hasCustomNoteBackgroundAppearance = false;
-  String? _appBackgroundImagePath;
-  double _appBackgroundOpacity = 0.18;
-  String _appBackgroundFit = 'cover';
-  String _appBackgroundAlignment = 'center';
   DateTime? _reminderDateTime;
   bool _isSaving = false;
   bool _isLoadingPageFont = false;
@@ -539,6 +543,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   LocationItem? _originalLocation;
   String? _originalCoverThumbnailPath;
   String? _originalBackgroundImagePath;
+  late bool _originalHideAppBackground;
   late double _originalNoteBackgroundOpacity;
   late String _originalNoteBackgroundFit;
   late String _originalNoteBackgroundAlignment;
@@ -920,6 +925,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     }
     if (_coverThumbnailPath != _originalCoverThumbnailPath) return true;
     if (_backgroundImagePath != _originalBackgroundImagePath) return true;
+    if (_hideAppBackground != _originalHideAppBackground) return true;
     if (_noteBackgroundOpacity != _originalNoteBackgroundOpacity ||
         _noteBackgroundFit != _originalNoteBackgroundFit ||
         _noteBackgroundAlignment != _originalNoteBackgroundAlignment ||
@@ -1367,8 +1373,23 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                   if (_isReorderingTextBlocks)
                     Tooltip(
                       message: 'Sıralamak için basılı tutup sürükleyin',
-                      child: ReorderableDragStartListener(
-                        index: index,
+                      child: LongPressDraggable<int>(
+                        data: index,
+                        feedback: Material(
+                          color: Colors.transparent,
+                          child: Icon(
+                            Icons.drag_indicator_rounded,
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                        childWhenDragging: Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Icon(
+                            Icons.drag_indicator_rounded,
+                            color: theme.colorScheme.onSurfaceVariant
+                                .withValues(alpha: 0.4),
+                          ),
+                        ),
                         child: Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: Icon(
@@ -1668,7 +1689,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     super.initState();
     _loadBackButtonPreference();
     _loadPhotoSizePreference();
-    _loadAppBackgroundPreferences();
+    _loadAppBackground();
     final createdAt = widget.note?.createdAt ?? DateTime.now();
     final initialTitle =
         widget.note?.title ??
@@ -1682,6 +1703,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _location = widget.note?.location;
     _coverThumbnailPath = widget.note?.coverThumbnailPath;
     _backgroundImagePath = widget.note?.backgroundImagePath;
+    _hideAppBackground = widget.note?.hideAppBackground ?? false;
     _noteBackgroundOpacity = widget.note?.backgroundImageOpacity ?? 0.18;
     _noteBackgroundFit = widget.note?.backgroundImageFit ?? 'cover';
     _noteBackgroundAlignment =
@@ -1745,6 +1767,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _originalLocation = _location;
     _originalCoverThumbnailPath = _coverThumbnailPath;
     _originalBackgroundImagePath = _backgroundImagePath;
+    _originalHideAppBackground = _hideAppBackground;
     _originalNoteBackgroundOpacity = _noteBackgroundOpacity;
     _originalNoteBackgroundFit = _noteBackgroundFit;
     _originalNoteBackgroundAlignment = _noteBackgroundAlignment;
@@ -1757,7 +1780,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _originalPinned = _isPinned;
   }
 
-  Future<void> _loadAppBackgroundPreferences() async {
+
+  Future<void> _loadAppBackground() async {
     final path = await AppBackgroundService.loadHomePath();
     final settings = await AppBackgroundService.loadDisplaySettings(
       lockScreen: false,
@@ -1768,14 +1792,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       _appBackgroundOpacity = settings.opacity;
       _appBackgroundFit = settings.fit;
       _appBackgroundAlignment = settings.alignment;
-      if (!_hasCustomNoteBackgroundAppearance) {
-        _noteBackgroundOpacity = settings.opacity;
-        _noteBackgroundFit = settings.fit;
-        _noteBackgroundAlignment = settings.alignment;
-        _originalNoteBackgroundOpacity = settings.opacity;
-        _originalNoteBackgroundFit = settings.fit;
-        _originalNoteBackgroundAlignment = settings.alignment;
-      }
     });
   }
 
@@ -1955,6 +1971,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         _backgroundImagePath == null
             ? 'Arka plan resmi kaldırıldı'
             : 'Arka plan resmi değiştirildi',
+      );
+    }
+    if (_hideAppBackground != _originalHideAppBackground) {
+      changes.add(
+        _hideAppBackground
+            ? 'Bu notta arka plan görseli kapatıldı'
+            : 'Uygulama arka planı bu notta açıldı',
       );
     }
     if (_noteBackgroundOpacity != _originalNoteBackgroundOpacity ||
@@ -2685,7 +2708,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     var opacity = _noteBackgroundOpacity;
     var fit = _noteBackgroundFit;
     var alignment = _noteBackgroundAlignment;
-    final previewPath = _backgroundImagePath ?? _appBackgroundImagePath;
+    final previewPath =
+        _backgroundImagePath ??
+        (_hideAppBackground ? null : _appBackgroundImagePath);
     final result = await showDialog<(double, String, String)>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -2872,10 +2897,12 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             icon: const Icon(Icons.photo_library_outlined),
             label: const Text('Telefondan seç'),
           ),
-          if (_backgroundImagePath != null)
+          if (_backgroundImagePath != null ||
+              (_appBackgroundImagePath != null && !_hideAppBackground))
             TextButton(
-              onPressed: () => Navigator.pop(dialogContext, ''),
-              child: const Text('Arka planı kaldır'),
+              onPressed: () =>
+                  Navigator.pop(dialogContext, '__disable_background__'),
+              child: const Text('Bu notta arka planı kapat'),
             ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
@@ -2885,7 +2912,15 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       ),
     );
     if (selected == null || !mounted) return;
-    setState(() => _backgroundImagePath = selected.isEmpty ? null : selected);
+    setState(() {
+      if (selected == '__disable_background__') {
+        _backgroundImagePath = null;
+        _hideAppBackground = true;
+      } else {
+        _backgroundImagePath = selected.isEmpty ? null : selected;
+        _hideAppBackground = false;
+      }
+    });
   }
 
   Future<String?> _pickBackgroundImageFromPhone() async {
@@ -3453,6 +3488,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       imagesFilePaths: _imagesFilePaths,
       coverThumbnailPath: _coverThumbnailPath,
       backgroundImagePath: _backgroundImagePath,
+      hideAppBackground: _hideAppBackground,
       backgroundImageOpacity: _noteBackgroundOpacity,
       backgroundImageFit: _noteBackgroundFit,
       backgroundImageAlignment: _noteBackgroundAlignment,
@@ -3791,7 +3827,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         ? 'Son düzenleme: ${DateFormat('d MMMM yyyy, HH:mm', 'tr_TR').format(widget.note!.updatedAt)}'
         : 'Oluşturulma: ${DateFormat('d MMMM yyyy, HH:mm', 'tr_TR').format(DateTime.now())}';
     final effectiveBackgroundPath =
-        _backgroundImagePath ?? _appBackgroundImagePath;
+        _backgroundImagePath ??
+        (_hideAppBackground ? null : _appBackgroundImagePath);
     final useNoteBackgroundAppearance =
         _hasCustomNoteBackgroundAppearance || _backgroundImagePath != null;
     final backgroundOpacity = useNoteBackgroundAppearance

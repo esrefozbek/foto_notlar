@@ -105,9 +105,6 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Markdown önizlemesi'));
-    await tester.pumpAndSettle();
-
     expect(find.text('Plan'), findsOneWidget);
     expect(find.text('Important text'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -135,7 +132,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    final blockMenu = find.byTooltip('Bölüm işlemleri').first;
+    await tester.ensureVisible(blockMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(blockMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sırayı değiştir'));
+    await tester.pumpAndSettle();
+
     final handles = find.byIcon(Icons.drag_indicator_rounded);
+    await tester.ensureVisible(handles.first);
+    await tester.pumpAndSettle();
     final start = tester.getCenter(handles.first);
     final target = tester.getCenter(handles.last);
     final gesture = await tester.startGesture(start);
@@ -145,14 +152,14 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    final titleFields = tester
-        .widgetList<TextField>(find.byType(TextField))
-        .where((field) => field.controller?.text.contains('section') ?? false)
-        .toList();
-    expect(titleFields.map((field) => field.controller!.text), [
-      'Second section',
-      'First section',
-    ]);
+    final firstSection = find.text('First section');
+    final secondSection = find.text('Second section');
+    expect(firstSection, findsOneWidget);
+    expect(secondSection, findsOneWidget);
+    expect(
+      tester.getTopLeft(secondSection).dy,
+      lessThan(tester.getTopLeft(firstSection).dy),
+    );
     expect(tester.takeException(), isNull);
   });
 }
