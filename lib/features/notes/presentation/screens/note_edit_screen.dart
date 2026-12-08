@@ -26,9 +26,12 @@ import '../../../../widgets/location_picker_widget.dart';
 import '../../../../widgets/note_file_image.dart';
 import '../../../../services/ai_service.dart';
 import '../../../../services/alarm_service.dart';
-import '../../../../services/app_background_service.dart';
 import '../../../../services/media_import_service.dart';
 import '../../../../services/media_thumbnail_service.dart';
+import '../widgets/custom_photo_size_dialog.dart';
+import '../widgets/note_appearance_dialogs.dart';
+import '../widgets/note_font_picker.dart';
+import '../widgets/text_block_style_dialog.dart';
 
 class NoteEditScreen extends StatefulWidget {
   final Note? note;
@@ -52,420 +55,6 @@ enum _SelectableMediaType { image, audio, document, video }
 enum _PhotoSizeChoice { compact, medium, custom }
 
 typedef _SelectedMedia = ({_SelectableMediaType type, String id});
-
-Future<String?> _showFontPicker(BuildContext context, String initialFont) {
-  final searchController = TextEditingController();
-  var temporaryFont = initialFont;
-  return showModalBottomSheet<String>(
-    context: context,
-    isScrollControlled: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-    ),
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSheetState) {
-        final query = searchController.text.trim().toLowerCase();
-        final options = _NoteEditScreenState._fontOptions
-            .where((option) => option['label']!.toLowerCase().contains(query))
-            .toList();
-        return SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              16,
-              16,
-              12 + MediaQuery.viewInsetsOf(ctx).bottom,
-            ),
-            child: SizedBox(
-              height: MediaQuery.sizeOf(ctx).height * 0.78,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Yazı tipi seç',
-                    style: Theme.of(ctx).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: searchController,
-                    onChanged: (_) => setSheetState(() {}),
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      hintText: 'Fontlarda ara',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      'Örnek metin: Güzel bir gün, yeni bir not.',
-                      style: _NoteEditScreenState._styleForFont(
-                        temporaryFont,
-                        base: Theme.of(ctx).textTheme.titleMedium,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: options.length,
-                      itemBuilder: (context, index) {
-                        final option = options[index];
-                        final key = option['key']!;
-                        final selected = temporaryFont == key;
-                        return ListTile(
-                          dense: true,
-                          title: Text(
-                            option['label']!,
-                            style: _NoteEditScreenState._styleForFont(
-                              key,
-                              base: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                          trailing: selected
-                              ? Icon(
-                                  Icons.check_circle,
-                                  color: Theme.of(ctx).colorScheme.primary,
-                                )
-                              : null,
-                          onTap: () => setSheetState(() {
-                            temporaryFont = key;
-                          }),
-                        );
-                      },
-                    ),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('Vazgeç'),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(ctx, temporaryFont),
-                        child: const Text('Uygula'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    ),
-  ).whenComplete(searchController.dispose);
-}
-
-class _TextBlockStyleDialog extends StatefulWidget {
-  const _TextBlockStyleDialog({required this.block});
-
-  final NoteTextBlock block;
-
-  @override
-  State<_TextBlockStyleDialog> createState() => _TextBlockStyleDialogState();
-}
-
-class _TextBlockStyleDialogState extends State<_TextBlockStyleDialog> {
-  late NoteTextBlock _block;
-
-  @override
-  void initState() {
-    super.initState();
-    _block = widget.block.copyWith();
-  }
-
-  String _fontLabel(String family) =>
-      _NoteEditScreenState._fontOptions.firstWhere(
-        (option) => option['key'] == family,
-        orElse: () => {'label': family},
-      )['label']!;
-
-  Future<int?> _chooseColor(int color) => showDialog<int>(
-    context: context,
-    builder: (context) => WordColorPickerDialog(selectedColor: color),
-  );
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Metin görünümü'),
-    content: SizedBox(
-      width: 380,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Başlık yazı tipi'),
-              subtitle: Text(
-                _fontLabel(_block.titleFontFamily),
-                style: _NoteEditScreenState._styleForFont(
-                  _block.titleFontFamily,
-                  base: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () async {
-                final font = await _showFontPicker(
-                  context,
-                  _block.titleFontFamily,
-                );
-                if (font != null) setState(() => _block.titleFontFamily = font);
-              },
-            ),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Metin yazı tipi'),
-              subtitle: Text(
-                _fontLabel(_block.textFontFamily),
-                style: _NoteEditScreenState._styleForFont(
-                  _block.textFontFamily,
-                  base: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () async {
-                final font = await _showFontPicker(
-                  context,
-                  _block.textFontFamily,
-                );
-                if (font != null) setState(() => _block.textFontFamily = font);
-              },
-            ),
-            const SizedBox(height: 16),
-            _ColorSettingRow(
-              label: 'Başlık rengi',
-              color: _block.titleColorValue,
-              onTap: () async {
-                final color = await _chooseColor(_block.titleColorValue);
-                if (color != null) {
-                  setState(() => _block.titleColorValue = color);
-                }
-              },
-            ),
-            _ColorSettingRow(
-              label: 'Metin rengi',
-              color: _block.textColorValue,
-              onTap: () async {
-                final color = await _chooseColor(_block.textColorValue);
-                if (color != null) {
-                  setState(() => _block.textColorValue = color);
-                }
-              },
-            ),
-            const SizedBox(height: 8),
-            Text('Başlık boyutu: ${_block.titleFontSize.round()} px'),
-            Slider(
-              min: 14,
-              max: 32,
-              divisions: 18,
-              value: _block.titleFontSize,
-              onChanged: (value) =>
-                  setState(() => _block.titleFontSize = value),
-            ),
-            Text('Metin boyutu: ${_block.fontSize.round()} px'),
-            Slider(
-              min: 12,
-              max: 28,
-              divisions: 16,
-              value: _block.fontSize,
-              onChanged: (value) => setState(() => _block.fontSize = value),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: markdown.MarkdownBody(
-                data: _block.title.trim().isEmpty
-                    ? 'Bölüm başlığı önizlemesi'
-                    : _block.title,
-                styleSheet: markdown.MarkdownStyleSheet(
-                  p: _NoteEditScreenState._styleForFont(
-                    _block.titleFontFamily,
-                    base: TextStyle(
-                      color: Color(_block.titleColorValue),
-                      fontSize: _block.titleFontSize,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  strong: TextStyle(
-                    color: Color(_block.titleColorValue),
-                    fontSize: _block.titleFontSize,
-                    fontWeight: FontWeight.w900,
-                  ),
-                  em: TextStyle(
-                    color: Color(_block.titleColorValue),
-                    fontSize: _block.titleFontSize,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('İptal'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, _block),
-        child: const Text('Uygula'),
-      ),
-    ],
-  );
-}
-
-class _ColorSettingRow extends StatelessWidget {
-  const _ColorSettingRow({
-    required this.label,
-    required this.color,
-    required this.onTap,
-  });
-
-  final String label;
-  final int color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    title: Text(label),
-    trailing: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: Color(color),
-          shape: BoxShape.circle,
-          border: Border.all(color: Theme.of(context).colorScheme.outline),
-        ),
-      ),
-    ),
-  );
-}
-
-class _CustomPhotoSizeDialog extends StatefulWidget {
-  const _CustomPhotoSizeDialog({
-    required this.initialWidth,
-    required this.initialHeight,
-  });
-
-  final int initialWidth;
-  final int initialHeight;
-
-  @override
-  State<_CustomPhotoSizeDialog> createState() => _CustomPhotoSizeDialogState();
-}
-
-class _CustomPhotoSizeDialogState extends State<_CustomPhotoSizeDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _widthController;
-  late final TextEditingController _heightController;
-
-  @override
-  void initState() {
-    super.initState();
-    _widthController = TextEditingController(text: '${widget.initialWidth}');
-    _heightController = TextEditingController(text: '${widget.initialHeight}');
-  }
-
-  @override
-  void dispose() {
-    _widthController.dispose();
-    _heightController.dispose();
-    super.dispose();
-  }
-
-  String? _validateDimension(String? value) {
-    final dimension = int.tryParse(value ?? '');
-    if (dimension == null || dimension < 72 || dimension > 512) {
-      return '72–512 px girin';
-    }
-    return null;
-  }
-
-  void _apply() {
-    if (!_formKey.currentState!.validate()) return;
-    Navigator.pop(context, (
-      width: int.parse(_widthController.text),
-      height: int.parse(_heightController.text),
-    ));
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Özel fotoğraf ölçüsü'),
-    content: Form(
-      key: _formKey,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'Genişlik ve yükseklik 72–512 px arasında olmalı. '
-            'Bu ayar dosyayı değil, not içindeki görünümü değiştirir.',
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _widthController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(
-                    labelText: 'Genişlik',
-                    suffixText: 'px',
-                  ),
-                  validator: _validateDimension,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextFormField(
-                  controller: _heightController,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(
-                    labelText: 'Yükseklik',
-                    suffixText: 'px',
-                  ),
-                  validator: _validateDimension,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('İptal'),
-      ),
-      FilledButton(onPressed: _apply, child: const Text('Uygula')),
-    ],
-  );
-}
 
 class _NoteEditScreenState extends State<NoteEditScreen> {
   late TextEditingController _titleController;
@@ -501,13 +90,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   String? _coverThumbnailPath;
   String? _backgroundImagePath;
   bool _hideAppBackground = false;
-  String? _appBackgroundImagePath = AppBackgroundService.cachedHomePath;
-  double _appBackgroundOpacity =
-      AppBackgroundService.cachedHomeDisplaySettings?.opacity ?? 0.18;
-  String _appBackgroundFit =
-      AppBackgroundService.cachedHomeDisplaySettings?.fit ?? 'cover';
-  String _appBackgroundAlignment =
-      AppBackgroundService.cachedHomeDisplaySettings?.alignment ?? 'center';
   double _noteBackgroundOpacity = 0.18;
   String _noteBackgroundFit = 'cover';
   String _noteBackgroundAlignment = 'center';
@@ -945,101 +527,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   // Font seçenekleri
-  static const List<Map<String, String>> _featuredFontOptions = [
-    {'key': 'default', 'label': 'Varsayılan', 'sample': 'Aa'},
-    {'key': 'serif', 'label': 'Kitap / Serif', 'sample': 'Aa'},
-    {'key': 'monospace', 'label': 'Daktilo / Kod', 'sample': 'Aa'},
-    {'key': 'cursive', 'label': 'El yazısı', 'sample': 'Aa'},
-    {'key': 'rounded', 'label': 'Modern', 'sample': 'Aa'},
-    {'key': 'Inter', 'label': 'Inter', 'sample': 'Aa'},
-    {'key': 'Roboto', 'label': 'Roboto', 'sample': 'Aa'},
-    {'key': 'Open Sans', 'label': 'Open Sans', 'sample': 'Aa'},
-    {'key': 'Lato', 'label': 'Lato', 'sample': 'Aa'},
-    {'key': 'Nunito', 'label': 'Nunito', 'sample': 'Aa'},
-    {'key': 'Poppins', 'label': 'Poppins', 'sample': 'Aa'},
-    {'key': 'Montserrat', 'label': 'Montserrat', 'sample': 'Aa'},
-    {'key': 'Source Sans 3', 'label': 'Source Sans 3', 'sample': 'Aa'},
-    {'key': 'Merriweather', 'label': 'Merriweather', 'sample': 'Aa'},
-    {'key': 'Lora', 'label': 'Lora', 'sample': 'Aa'},
-    {'key': 'Playfair Display', 'label': 'Playfair Display', 'sample': 'Aa'},
-    {'key': 'Roboto Mono', 'label': 'Roboto Mono', 'sample': 'Aa'},
-    {'key': 'Dancing Script', 'label': 'Dancing Script', 'sample': 'Aa'},
-    {'key': 'Caveat', 'label': 'Caveat', 'sample': 'Aa'},
-    {'key': 'Abel', 'label': 'Abel', 'sample': 'Aa'},
-    {'key': 'Alegreya', 'label': 'Alegreya', 'sample': 'Aa'},
-    {'key': 'Archivo', 'label': 'Archivo', 'sample': 'Aa'},
-    {'key': 'Arimo', 'label': 'Arimo', 'sample': 'Aa'},
-    {'key': 'Asap', 'label': 'Asap', 'sample': 'Aa'},
-    {'key': 'Assistant', 'label': 'Assistant', 'sample': 'Aa'},
-    {'key': 'Barlow', 'label': 'Barlow', 'sample': 'Aa'},
-    {'key': 'Bebas Neue', 'label': 'Bebas Neue', 'sample': 'Aa'},
-    {'key': 'Bitter', 'label': 'Bitter', 'sample': 'Aa'},
-    {'key': 'Cabin', 'label': 'Cabin', 'sample': 'Aa'},
-    {'key': 'Comfortaa', 'label': 'Comfortaa', 'sample': 'Aa'},
-    {'key': 'Crimson Text', 'label': 'Crimson Text', 'sample': 'Aa'},
-    {'key': 'DM Sans', 'label': 'DM Sans', 'sample': 'Aa'},
-    {'key': 'DM Serif Display', 'label': 'DM Serif Display', 'sample': 'Aa'},
-    {'key': 'Fira Code', 'label': 'Fira Code', 'sample': 'Aa'},
-    {'key': 'Fira Sans', 'label': 'Fira Sans', 'sample': 'Aa'},
-    {'key': 'IBM Plex Mono', 'label': 'IBM Plex Mono', 'sample': 'Aa'},
-    {'key': 'IBM Plex Sans', 'label': 'IBM Plex Sans', 'sample': 'Aa'},
-    {'key': 'IBM Plex Serif', 'label': 'IBM Plex Serif', 'sample': 'Aa'},
-    {'key': 'Inconsolata', 'label': 'Inconsolata', 'sample': 'Aa'},
-    {'key': 'Josefin Sans', 'label': 'Josefin Sans', 'sample': 'Aa'},
-    {'key': 'Karla', 'label': 'Karla', 'sample': 'Aa'},
-    {'key': 'Libre Baskerville', 'label': 'Libre Baskerville', 'sample': 'Aa'},
-    {'key': 'Manrope', 'label': 'Manrope', 'sample': 'Aa'},
-    {'key': 'Mulish', 'label': 'Mulish', 'sample': 'Aa'},
-    {'key': 'Noto Sans', 'label': 'Noto Sans', 'sample': 'Aa'},
-    {'key': 'Noto Serif', 'label': 'Noto Serif', 'sample': 'Aa'},
-    {'key': 'Oswald', 'label': 'Oswald', 'sample': 'Aa'},
-    {'key': 'Outfit', 'label': 'Outfit', 'sample': 'Aa'},
-    {'key': 'Overpass', 'label': 'Overpass', 'sample': 'Aa'},
-    {'key': 'PT Sans', 'label': 'PT Sans', 'sample': 'Aa'},
-    {'key': 'PT Serif', 'label': 'PT Serif', 'sample': 'Aa'},
-    {'key': 'Quicksand', 'label': 'Quicksand', 'sample': 'Aa'},
-    {'key': 'Raleway', 'label': 'Raleway', 'sample': 'Aa'},
-    {'key': 'Roboto Slab', 'label': 'Roboto Slab', 'sample': 'Aa'},
-    {'key': 'Rubik', 'label': 'Rubik', 'sample': 'Aa'},
-    {'key': 'Space Grotesk', 'label': 'Space Grotesk', 'sample': 'Aa'},
-    {'key': 'Ubuntu', 'label': 'Ubuntu', 'sample': 'Aa'},
-    {'key': 'Work Sans', 'label': 'Work Sans', 'sample': 'Aa'},
-    {'key': 'Zilla Slab', 'label': 'Zilla Slab', 'sample': 'Aa'},
-  ];
-
-  static final List<Map<String, String>> _fontOptions = _buildFontOptions();
-
-  static List<Map<String, String>> _buildFontOptions() {
-    final options = List<Map<String, String>>.from(_featuredFontOptions);
-    final existingFamilies = options.map((option) => option['key']).toSet();
-    final googleFamilies = GoogleFontsLite.fontsMap.keys.toList()..sort();
-    for (final family in googleFamilies) {
-      if (existingFamilies.add(family)) {
-        options.add({'key': family, 'label': family, 'sample': 'Aa'});
-      }
-    }
-    return options;
-  }
-
-  static TextStyle _styleForFont(String key, {TextStyle? base}) {
-    switch (key) {
-      case 'serif':
-        return (base ?? const TextStyle()).copyWith(fontFamily: 'Georgia');
-      case 'monospace':
-        return (base ?? const TextStyle()).copyWith(fontFamily: 'RobotoMono');
-      case 'cursive':
-        return (base ?? const TextStyle()).copyWith(
-          fontFamily: 'DancingScript',
-        );
-      case 'rounded':
-        return GoogleFontsLite.getFont('Nunito', textStyle: base);
-      case 'default':
-        return base ?? const TextStyle();
-      default:
-        return GoogleFontsLite.getFont(key, textStyle: base);
-    }
-  }
-
   void _addTextBlock() {
     final theme = Theme.of(context).colorScheme;
     final initialTextColor =
@@ -1065,13 +552,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   Future<void> _choosePageFont() async {
-    final font = await _showFontPicker(context, _selectedFont);
+    final font = await showNoteFontPicker(context, _selectedFont);
     if (font == null || !mounted) return;
     setState(() => _isLoadingPageFont = true);
     Object? fontLoadError;
     if (!{'default', 'serif', 'monospace', 'cursive'}.contains(font)) {
       try {
-        await GoogleFontsLite.pendingFonts([_styleForFont(font)]);
+        await GoogleFontsLite.pendingFonts([noteStyleForFont(font)]);
       } catch (error) {
         fontLoadError = error;
       }
@@ -1136,7 +623,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           final previewColor = selectedColor == null
               ? theme.colorScheme.onSurface
               : Color(selectedColor!);
-          final previewStyle = _styleForFont(
+          final previewStyle = noteStyleForFont(
             _selectedFont,
             base: theme.textTheme.titleMedium?.copyWith(
               color: previewColor,
@@ -1233,7 +720,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   Future<void> _editTextBlockStyle(NoteTextBlock block) async {
     final updated = await showDialog<NoteTextBlock>(
       context: context,
-      builder: (context) => _TextBlockStyleDialog(block: block),
+      builder: (context) => TextBlockStyleDialog(block: block),
     );
     if (updated == null || !mounted) return;
     final index = _textBlocks.indexWhere((item) => item.id == block.id);
@@ -1343,7 +830,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final titleController = _blockTitleControllers[block.id]!;
     final contentController = _blockContentControllers[block.id]!;
     final isPreview = _previewBlockIds.contains(block.id);
-    final bodyStyle = _styleForFont(
+    final bodyStyle = noteStyleForFont(
       block.textFontFamily,
       base: TextStyle(
         color: Color(block.textColorValue),
@@ -1351,7 +838,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         height: 1.55,
       ),
     );
-    final titleStyle = _styleForFont(
+    final titleStyle = noteStyleForFont(
       block.titleFontFamily,
       base: TextStyle(
         color: Color(block.titleColorValue),
@@ -1371,30 +858,66 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
               Row(
                 children: [
                   if (_isReorderingTextBlocks)
-                    Tooltip(
-                      message: 'Sıralamak için basılı tutup sürükleyin',
-                      child: LongPressDraggable<int>(
+                    MouseRegion(
+                      cursor: SystemMouseCursors.grab,
+                      child: Draggable<int>(
                         data: index,
                         feedback: Material(
-                          color: Colors.transparent,
-                          child: Icon(
-                            Icons.drag_indicator_rounded,
-                            color: theme.colorScheme.primary,
+                          elevation: 4,
+                          borderRadius: BorderRadius.circular(10),
+                          color: theme.colorScheme.surface,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.drag_indicator_rounded,
+                                  color: theme.colorScheme.primary,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 8),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 240,
+                                  ),
+                                  child: Text(
+                                    titleController.text.trim().isEmpty
+                                        ? 'Bölüm başlığı'
+                                        : titleController.text.trim(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: titleStyle,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         childWhenDragging: Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: Icon(
-                            Icons.drag_indicator_rounded,
-                            color: theme.colorScheme.onSurfaceVariant
-                                .withValues(alpha: 0.4),
+                          padding: const EdgeInsets.only(right: 4),
+                          child: SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: Icon(
+                              Icons.drag_indicator_rounded,
+                              color: theme.colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.35),
+                            ),
                           ),
                         ),
                         child: Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: Icon(
-                            Icons.drag_indicator_rounded,
-                            color: theme.colorScheme.onSurfaceVariant,
+                          padding: const EdgeInsets.only(right: 4),
+                          child: SizedBox(
+                            width: 36,
+                            height: 36,
+                            child: Icon(
+                              Icons.drag_indicator_rounded,
+                              color: theme.colorScheme.primary,
+                            ),
                           ),
                         ),
                       ),
@@ -1633,7 +1156,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
               child: Text(
                 'Metin bölümleri',
                 key: ValueKey('text-blocks-label-$_selectedFont'),
-                style: _styleForFont(
+                style: noteStyleForFont(
                   _selectedFont,
                   base: theme.textTheme.titleMedium?.copyWith(
                     color: sectionHeaderColor,
@@ -1643,6 +1166,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                 ),
               ),
             ),
+            if (_isReorderingTextBlocks)
+              TextButton.icon(
+                onPressed: () =>
+                    setState(() => _isReorderingTextBlocks = false),
+                icon: const Icon(Icons.check_rounded),
+                label: const Text('Sıralamayı bitir'),
+              ),
             TextButton.icon(
               onPressed: _addTextBlock,
               icon: const Icon(Icons.add_rounded),
@@ -1670,8 +1200,21 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                     _textBlocks.insert(index, block);
                   });
                 },
-                builder: (context, candidates, rejected) =>
-                    _buildTextBlockCard(_textBlocks[index], index),
+                builder: (context, candidates, rejected) => DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: candidates.isNotEmpty
+                        ? Border.all(
+                            color: theme.colorScheme.primary,
+                            width: 1.5,
+                          )
+                        : null,
+                    color: candidates.isNotEmpty
+                        ? theme.colorScheme.primary.withValues(alpha: 0.06)
+                        : null,
+                  ),
+                  child: _buildTextBlockCard(_textBlocks[index], index),
+                ),
               );
             }),
           ),
@@ -1689,7 +1232,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     super.initState();
     _loadBackButtonPreference();
     _loadPhotoSizePreference();
-    _loadAppBackground();
     final createdAt = widget.note?.createdAt ?? DateTime.now();
     final initialTitle =
         widget.note?.title ??
@@ -1780,20 +1322,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _originalPinned = _isPinned;
   }
 
-
-  Future<void> _loadAppBackground() async {
-    final path = await AppBackgroundService.loadHomePath();
-    final settings = await AppBackgroundService.loadDisplaySettings(
-      lockScreen: false,
-    );
-    if (!mounted) return;
-    setState(() {
-      _appBackgroundImagePath = path;
-      _appBackgroundOpacity = settings.opacity;
-      _appBackgroundFit = settings.fit;
-      _appBackgroundAlignment = settings.alignment;
-    });
-  }
 
   Future<void> _loadBackButtonPreference() async {
     final preferences = await SharedPreferences.getInstance();
@@ -1897,7 +1425,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   Future<void> _showCustomPhotoSizeDialog() async {
     final size = await showDialog<({int width, int height})>(
       context: context,
-      builder: (_) => _CustomPhotoSizeDialog(
+      builder: (_) => CustomPhotoSizeDialog(
         initialWidth: _photoWidth,
         initialHeight: _photoHeight,
       ),
@@ -2624,77 +2152,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   Future<void> _showNoteBottomBarSettings() async {
-    var opacity = _bottomToolbarOpacity;
-    var shadow = _bottomToolbarShadow;
-    var colorValue = _bottomToolbarColorValue;
-    final result = await showDialog<(double, double, int?)>(
+    final result = await showNoteBottomBarSettingsDialog(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Bu notun alt çubuğu'),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final selected = await showDialog<int>(
-                      context: context,
-                      builder: (_) => WordColorPickerDialog(
-                        selectedColor:
-                            colorValue ??
-                            Theme.of(context).cardColor.toARGB32(),
-                        allowDefault: true,
-                      ),
-                    );
-                    if (selected != null) {
-                      setDialogState(
-                        () => colorValue = selected < 0 ? null : selected,
-                      );
-                    }
-                  },
-                  icon: Icon(
-                    Icons.circle,
-                    color: colorValue == null
-                        ? Theme.of(context).cardColor
-                        : Color(colorValue!),
-                  ),
-                  label: const Text('Renk seç'),
-                ),
-                Text('Opaklık: ${(opacity * 100).round()}%'),
-                Slider(
-                  value: opacity,
-                  min: 0.15,
-                  max: 1,
-                  divisions: 17,
-                  onChanged: (value) => setDialogState(() => opacity = value),
-                ),
-                Text('Gölge: ${(shadow * 100).round()}%'),
-                Slider(
-                  value: shadow,
-                  min: 0,
-                  max: 0.5,
-                  divisions: 10,
-                  onChanged: (value) => setDialogState(() => shadow = value),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Vazgeç'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, (opacity, shadow, colorValue)),
-              child: const Text('Uygula'),
-            ),
-          ],
-        ),
-      ),
+      initialOpacity: _bottomToolbarOpacity,
+      initialShadow: _bottomToolbarShadow,
+      initialColorValue: _bottomToolbarColorValue,
     );
     if (result == null || !mounted) return;
     setState(() {
@@ -2705,121 +2167,12 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   Future<void> _showNoteBackgroundAppearance() async {
-    var opacity = _noteBackgroundOpacity;
-    var fit = _noteBackgroundFit;
-    var alignment = _noteBackgroundAlignment;
-    final previewPath =
-        _backgroundImagePath ??
-        (_hideAppBackground ? null : _appBackgroundImagePath);
-    final result = await showDialog<(double, String, String)>(
+    final result = await showNoteBackgroundAppearanceDialog(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Bu notun arka plan görünümü'),
-          content: SizedBox(
-            width: 380,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    height: 130,
-                    width: double.infinity,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surfaceContainer,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: previewPath == null
-                          ? const Center(
-                              child: Icon(Icons.wallpaper_outlined, size: 36),
-                            )
-                          : ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: Opacity(
-                                opacity: opacity,
-                                child: NoteFileImage(
-                                  path: previewPath,
-                                  fit: switch (fit) {
-                                    'contain' => BoxFit.contain,
-                                    'fill' => BoxFit.fill,
-                                    _ => BoxFit.cover,
-                                  },
-                                  alignment: switch (alignment) {
-                                    'top' => Alignment.topCenter,
-                                    'bottom' => Alignment.bottomCenter,
-                                    _ => Alignment.center,
-                                  },
-                                ),
-                              ),
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text('Görsel opaklığı: ${(opacity * 100).round()}%'),
-                  Slider(
-                    value: opacity,
-                    min: 0,
-                    max: 1,
-                    divisions: 20,
-                    label: '${(opacity * 100).round()}%',
-                    onChanged: (value) => setDialogState(() => opacity = value),
-                  ),
-                  const Text('Yerleşim'),
-                  DropdownButton<String>(
-                    value: fit,
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'cover',
-                        child: Text('Ekranı kapla, gerekirse kırp'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'contain',
-                        child: Text('Tamamını göster, ortala'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'fill',
-                        child: Text('Ekrana yay, esnet'),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) setDialogState(() => fit = value);
-                    },
-                  ),
-                  const Text('Dikey konum'),
-                  DropdownButton<String>(
-                    value: alignment,
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(value: 'top', child: Text('Üst')),
-                      DropdownMenuItem(value: 'center', child: Text('Orta')),
-                      DropdownMenuItem(value: 'bottom', child: Text('Alt')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setDialogState(() => alignment = value);
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Vazgeç'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, (opacity, fit, alignment)),
-              child: const Text('Uygula'),
-            ),
-          ],
-        ),
-      ),
+      previewPath: _backgroundImagePath,
+      initialOpacity: _noteBackgroundOpacity,
+      initialFit: _noteBackgroundFit,
+      initialAlignment: _noteBackgroundAlignment,
     );
     if (result == null || !mounted) return;
     setState(() {
@@ -2897,12 +2250,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             icon: const Icon(Icons.photo_library_outlined),
             label: const Text('Telefondan seç'),
           ),
-          if (_backgroundImagePath != null ||
-              (_appBackgroundImagePath != null && !_hideAppBackground))
+          if (_backgroundImagePath != null)
             TextButton(
               onPressed: () =>
                   Navigator.pop(dialogContext, '__disable_background__'),
-              child: const Text('Bu notta arka planı kapat'),
+              child: const Text('Arka plan resmini kaldır'),
             ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
@@ -3811,7 +3163,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         ? automaticHintColor
         : Color(_selectedPageTextColor!);
     final baseTheme = Theme.of(context);
-    final pageFontFamily = _styleForFont(_selectedFont).fontFamily;
+    final pageFontFamily = noteStyleForFont(_selectedFont).fontFamily;
     final pageTheme = baseTheme.copyWith(
       textTheme: baseTheme.textTheme.apply(
         fontFamily: pageFontFamily,
@@ -3826,20 +3178,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final dateText = widget.note != null
         ? 'Son düzenleme: ${DateFormat('d MMMM yyyy, HH:mm', 'tr_TR').format(widget.note!.updatedAt)}'
         : 'Oluşturulma: ${DateFormat('d MMMM yyyy, HH:mm', 'tr_TR').format(DateTime.now())}';
-    final effectiveBackgroundPath =
-        _backgroundImagePath ??
-        (_hideAppBackground ? null : _appBackgroundImagePath);
-    final useNoteBackgroundAppearance =
-        _hasCustomNoteBackgroundAppearance || _backgroundImagePath != null;
-    final backgroundOpacity = useNoteBackgroundAppearance
-        ? _noteBackgroundOpacity
-        : _appBackgroundOpacity;
-    final backgroundFit = useNoteBackgroundAppearance
-        ? _noteBackgroundFit
-        : _appBackgroundFit;
-    final backgroundAlignment = useNoteBackgroundAppearance
-        ? _noteBackgroundAlignment
-        : _appBackgroundAlignment;
+    final effectiveBackgroundPath = _backgroundImagePath;
+    final backgroundOpacity = _noteBackgroundOpacity;
+    final backgroundFit = _noteBackgroundFit;
+    final backgroundAlignment = _noteBackgroundAlignment;
 
     return PopScope(
       canPop: _isExiting || _isSaving,
@@ -3903,7 +3245,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                         maxLines: 1,
                         textInputAction: TextInputAction.done,
                         onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                        style: _styleForFont(
+                        style: noteStyleForFont(
                           _selectedFont,
                           base: TextStyle(
                             color: textColor,
@@ -4639,7 +3981,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                   )
                                 : Text(
                                     'Aa',
-                                    style: _styleForFont(
+                                    style: noteStyleForFont(
                                       _selectedFont,
                                       base: TextStyle(
                                         fontWeight: FontWeight.bold,

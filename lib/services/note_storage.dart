@@ -30,6 +30,20 @@ class NoteStorage {
     });
   }
 
+  static Future<void> saveNote(Note note) {
+    return _synchronized(() async {
+      final repository = await _getRepository();
+      await repository.saveOne(note);
+    });
+  }
+
+  static Future<bool> deleteNoteById(String noteId) {
+    return _synchronized(() async {
+      final repository = await _getRepository();
+      return repository.deleteById(noteId);
+    });
+  }
+
   static Future<void> exportSqliteDatabaseTo(String destination) {
     return _synchronized(() async {
       final repository = await _getRepository();

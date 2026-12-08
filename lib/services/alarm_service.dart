@@ -21,7 +21,7 @@ class AlarmService {
     try {
       tz.initializeTimeZones();
       try {
-        tz.setLocalLocation(tz.getLocation('Europe/Istanbul'));
+        tz.setLocalLocation(_resolveLocalLocation());
       } catch (_) {
         // Yerel saat dilimi bulunamazsa varsayılanı kullan
       }
@@ -80,6 +80,30 @@ class AlarmService {
     } catch (e) {
       debugPrint('AlarmService initialize hatası: $e');
     }
+  }
+
+  /// Cihazın yerel saat dilimini IANA veritabanından çözer; bulamazsa Europe/Istanbul'a düşer.
+  static tz.Location _resolveLocalLocation() {
+    final now = DateTime.now();
+    final zoneName = now.timeZoneName;
+    final locations = tz.timeZoneDatabase.locations;
+    if (locations.containsKey(zoneName)) {
+      return tz.getLocation(zoneName);
+    }
+    final offset = now.timeZoneOffset;
+    const istanbulName = 'Europe/Istanbul';
+    if (locations.containsKey(istanbulName)) {
+      final istanbul = tz.getLocation(istanbulName);
+      if (istanbul.currentTimeZone.offset == offset) {
+        return istanbul;
+      }
+    }
+    for (final location in locations.values) {
+      if (location.currentTimeZone.offset == offset) {
+        return location;
+      }
+    }
+    return tz.getLocation(istanbulName);
   }
 
   /// Not ID'sinden benzersiz bir integer bildirim ID'si üretir

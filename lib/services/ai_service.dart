@@ -22,6 +22,10 @@ class AiAnalysisResult {
 class AiService {
   static const String _apiKeyPrefsKey = 'user_gemini_api_key';
   static const String _offlineVocabPrefsKey = 'offline_ai_vocabulary_json';
+  static const int _maxInlineImageBytes = 4 * 1024 * 1024;
+  static const int _maxInlineAudioBytes = 8 * 1024 * 1024;
+  static const int _maxInlineVideoBytes = 12 * 1024 * 1024;
+  static const int _maxTotalInlineBytes = 18 * 1024 * 1024;
 
   // ── API Anahtarı Yönetimi ──
   static Future<String?> getApiKey() async {
@@ -218,26 +222,23 @@ class AiService {
           '$prompt\nNot Başlığı: "${note.title}"\nNot İçeriği: "${note.content}"',
     });
 
+    var totalInlineBytes = 0;
+
     // 2. Fotoğrafları ekle (Maksimum ilk 3 fotoğraf - hız ve kota tasarrufu için)
     for (int i = 0; i < note.imagesFilePaths.length && i < 3; i++) {
-      final imageData = base64Encode(
-        await NoteFileStorage.readBytes(note.imagesFilePaths[i]),
+      totalInlineBytes += await _tryAddInlineMedia(
+        parts: parts,
+        path: note.imagesFilePaths[i],
+        mimeType: 'image/jpeg',
+        maxItemBytes: _maxInlineImageBytes,
+        remainingBudget: _maxTotalInlineBytes - totalInlineBytes,
       );
-      parts.add({
-        'inline_data': {
-          'mime_type': 'image/jpeg',
-          'data': imageData,
-        },
-      });
     }
 
     // 3. Ses kayıtlarını ekle (maksimum 2 adet — kota tasarrufu)
     for (int i = 0; i < note.audios.length && i < 2; i++) {
       final audio = note.audios[i];
       if (audio.filePath.isNotEmpty) {
-        final audioData = base64Encode(
-          await NoteFileStorage.readBytes(audio.filePath),
-        );
         // Dosya adından mime_type tespiti (örn: kayit.m4a → audio/m4a)
         final ext = audio.name.contains('.')
             ? audio.name.split('.').last.toLowerCase()
@@ -250,19 +251,20 @@ class AiService {
           'aac' => 'audio/aac',
           _ => 'audio/m4a', // Android varsayılan kayıt formatı
         };
-        parts.add({
-          'inline_data': {'mime_type': mimeType, 'data': audioData},
-        });
+        totalInlineBytes += await _tryAddInlineMedia(
+          parts: parts,
+          path: audio.filePath,
+          mimeType: mimeType,
+          maxItemBytes: _maxInlineAudioBytes,
+          remainingBudget: _maxTotalInlineBytes - totalInlineBytes,
+        );
       }
     }
 
-    // 4. Video içeriklerini ekle (maksimum 2 adet — kota tasarrufu)
+    // 4. Video içeriklerini ekle (maksimum 2 adet — büyük videolarda kapak görseline düş)
     for (int i = 0; i < note.videos.length && i < 2; i++) {
       final video = note.videos[i];
       if (video.filePath.isNotEmpty) {
-        final videoData = base64Encode(
-          await NoteFileStorage.readBytes(video.filePath),
-        );
         final ext = video.name.contains('.')
             ? video.name.split('.').last.toLowerCase()
             : '';
@@ -273,9 +275,23 @@ class AiService {
           'webm' => 'video/webm',
           _ => 'video/mp4', // Android varsayılan video formatı
         };
-        parts.add({
-          'inline_data': {'mime_type': mimeType, 'data': videoData},
-        });
+        final addedBytes = await _tryAddInlineMedia(
+          parts: parts,
+          path: video.filePath,
+          mimeType: mimeType,
+          maxItemBytes: _maxInlineVideoBytes,
+          remainingBudget: _maxTotalInlineBytes - totalInlineBytes,
+        );
+        totalInlineBytes += addedBytes;
+        if (addedBytes == 0 && video.thumbnailFilePath.isNotEmpty) {
+          totalInlineBytes += await _tryAddInlineMedia(
+            parts: parts,
+            path: video.thumbnailFilePath,
+            mimeType: 'image/jpeg',
+            maxItemBytes: _maxInlineImageBytes,
+            remainingBudget: _maxTotalInlineBytes - totalInlineBytes,
+          );
+        }
       }
     }
 
@@ -344,6 +360,41 @@ class AiService {
     }
 
     throw Exception('Gemini API Hatası: HTTP ${response.statusCode}');
+  }
+
+  /// Dosyayı bellek/boyut bütçesini aşmadan inline_data olarak ekler; sığmazsa 0 döner.
+  static Future<int> _tryAddInlineMedia({
+    required List<Map<String, dynamic>> parts,
+    required String path,
+    required String mimeType,
+    required int maxItemBytes,
+    required int remainingBudget,
+  }) async {
+    if (path.isEmpty || remainingBudget <= 0) return 0;
+    try {
+      final sizeBytes = await NoteFileStorage.fileSize(path);
+      if (sizeBytes <= 0 ||
+          sizeBytes > maxItemBytes ||
+          sizeBytes > remainingBudget) {
+        debugPrint(
+          'AI medya atlandı ($mimeType, $sizeBytes bayt > limit/bütçe).',
+        );
+        return 0;
+      }
+      final bytes = await NoteFileStorage.readBytes(path);
+      if (bytes.isEmpty ||
+          bytes.length > maxItemBytes ||
+          bytes.length > remainingBudget) {
+        return 0;
+      }
+      parts.add({
+        'inline_data': {'mime_type': mimeType, 'data': base64Encode(bytes)},
+      });
+      return bytes.length;
+    } catch (error) {
+      debugPrint('AI medya okunamadı ($path): $error');
+      return 0;
+    }
   }
 
   /// 2. Çevrimdışı / Yerel Analiz Motoru

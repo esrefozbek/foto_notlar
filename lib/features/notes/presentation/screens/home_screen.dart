@@ -29,6 +29,7 @@ import '../../../../widgets/search_appearance_dialog.dart';
 import '../../../../widgets/voice_recorder_dialog.dart';
 import '../../../../widgets/word_color_picker_dialog.dart';
 import '../../../../screens/lock_screen.dart';
+import '../widgets/home_drawer.dart';
 import 'note_edit_screen.dart';
 import 'archive_screen.dart';
 
@@ -2066,6 +2067,35 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: hasAppBackground
               ? Colors.transparent
               : Theme.of(context).scaffoldBackgroundColor,
+          drawer: HomeDrawer(
+            activeNoteCount: _allNotes.where((note) => !note.isArchived).length,
+            archivedNoteCount: _allNotes.where((note) => note.isArchived).length,
+            useUniformListCardHeight: _useUniformListCardHeight,
+            onOpenArchive: _openArchive,
+            onOpenAiSettings: () async {
+              final updated = await showDialog<bool>(
+                context: context,
+                builder: (context) => const AiSettingsDialog(),
+              );
+              if (updated == true) {
+                _loadNotes();
+              }
+            },
+            onOpenThemeSettings: () {
+              showDialog<void>(
+                context: context,
+                builder: (context) => const AppThemeSettingsDialog(),
+              );
+            },
+            onOpenSearchAppearance: _showSearchAppearance,
+            onOpenAppBackgroundSettings: _showAppBackgroundSettings,
+            onOpenBarAppearanceSettings: _showBarAppearanceSettings,
+            onToggleUniformListCardHeight: _toggleUniformListCardHeight,
+            onOpenSecuritySettings: _showSecuritySettings,
+            onExportBackup: _exportBackup,
+            onImportBackup: _importBackup,
+            onExportSqliteDatabase: _exportSqliteDatabase,
+          ),
           appBar: AppBar(
             backgroundColor: Color(
               _appBarColorValue ??
@@ -2083,23 +2113,6 @@ class _HomeScreenState extends State<HomeScreen> {
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             actions: [
-              // Yapay Zeka Arama & İndeks Ayarları
-              IconButton(
-                icon: const Icon(
-                  Icons.auto_awesome_rounded,
-                  color: Colors.amber,
-                ),
-                tooltip: 'Yapay Zeka (AI) Arama & İndeks',
-                onPressed: () async {
-                  final updated = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => const AiSettingsDialog(),
-                  );
-                  if (updated == true) {
-                    _loadNotes();
-                  }
-                },
-              ),
               // Sırala modu
               IconButton(
                 icon: Icon(
@@ -2126,126 +2139,6 @@ class _HomeScreenState extends State<HomeScreen> {
                   _isGridView = !_isGridView;
                   _isReorderMode = false;
                 }),
-              ),
-              IconButton(
-                icon: Badge(
-                  isLabelVisible: _allNotes.any((note) => note.isArchived),
-                  label: Text(
-                    '${_allNotes.where((note) => note.isArchived).length}',
-                  ),
-                  child: const Icon(Icons.archive_outlined),
-                ),
-                tooltip: 'Arşiv',
-                onPressed: _openArchive,
-              ),
-              PopupMenuButton<String>(
-                tooltip: 'Güvenlik ve yedekleme',
-                icon: const Icon(Icons.shield_outlined),
-                onSelected: (action) {
-                  switch (action) {
-                    case 'theme':
-                      showDialog<void>(
-                        context: context,
-                        builder: (context) => const AppThemeSettingsDialog(),
-                      );
-                      break;
-                    case 'searchAppearance':
-                      _showSearchAppearance();
-                      break;
-                    case 'appBackground':
-                      _showAppBackgroundSettings();
-                      break;
-                    case 'uniformCardHeight':
-                      _toggleUniformListCardHeight();
-                      break;
-                    case 'barAppearance':
-                      _showBarAppearanceSettings();
-                      break;
-                    case 'security':
-                      _showSecuritySettings();
-                      break;
-                    case 'export':
-                      _exportBackup();
-                      break;
-                    case 'import':
-                      _importBackup();
-                      break;
-                    case 'sqlite-export':
-                      _exportSqliteDatabase();
-                      break;
-                  }
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: 'theme',
-                    child: ListTile(
-                      leading: Icon(Icons.palette_outlined),
-                      title: Text('Tema ve renkler'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'searchAppearance',
-                    child: ListTile(
-                      leading: Icon(Icons.manage_search_rounded),
-                      title: Text('Arama görünümü'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'appBackground',
-                    child: ListTile(
-                      leading: Icon(Icons.wallpaper_outlined),
-                      title: Text('Ana sayfa ve kilit ekranı arka planı'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'barAppearance',
-                    child: ListTile(
-                      leading: Icon(Icons.tune_rounded),
-                      title: Text('Üst ve alt çubuk görünümü'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'security',
-                    child: ListTile(
-                      leading: Icon(Icons.lock_outline_rounded),
-                      title: Text('Güvenlik ayarları'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'export',
-                    child: ListTile(
-                      leading: Icon(Icons.lock_person_outlined),
-                      title: Text('Şifreli yedek oluştur'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'import',
-                    child: ListTile(
-                      leading: Icon(Icons.settings_backup_restore_rounded),
-                      title: Text('Yedekten geri yükle'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'sqlite-export',
-                    child: ListTile(
-                      leading: Icon(Icons.storage_rounded),
-                      title: Text('SQLite veritabanını dışa aktar'),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                  ),
-                  CheckedPopupMenuItem<String>(
-                    value: 'uniformCardHeight',
-                    checked: _useUniformListCardHeight,
-                    child: Text('Liste kartları eşit yükseklikte'),
-                  ),
-                ],
               ),
             ],
           ),

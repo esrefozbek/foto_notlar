@@ -89,10 +89,8 @@ class _ArchiveScreenState extends State<ArchiveScreen> {
       ),
     );
     if (confirmed != true) return;
-    final notes = await NoteStorage.loadNotes();
-    notes.removeWhere((item) => item.id == note.id);
     await AlarmService.cancelAlarm(note.id);
-    await NoteStorage.saveNotes(notes);
+    await NoteStorage.deleteNoteById(note.id);
     if (!mounted) return;
     setState(() => _archivedNotes.removeWhere((item) => item.id == note.id));
   }

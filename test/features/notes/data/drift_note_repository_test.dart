@@ -201,4 +201,31 @@ void main() {
     await repository.saveAll([]);
     expect(await File(sharedPath).exists(), isFalse);
   });
+
+  test('saveOne and deleteById manage a single note without touching others', () async {
+    final first = Note(
+      id: 'note-1',
+      title: 'First',
+      content: 'First body',
+      createdAt: DateTime(2025, 1, 1),
+      updatedAt: DateTime(2025, 1, 1),
+    );
+    final second = Note(
+      id: 'note-2',
+      title: 'Second',
+      content: 'Second body',
+      createdAt: DateTime(2025, 1, 2),
+      updatedAt: DateTime(2025, 1, 2),
+    );
+
+    await repository.saveOne(first);
+    await repository.saveOne(second);
+    final loaded = await repository.getAll();
+    expect(loaded.map((n) => n.id), containsAll(['note-1', 'note-2']));
+
+    expect(await repository.deleteById('note-1'), isTrue);
+    expect(await repository.deleteById('missing'), isFalse);
+    final remaining = await repository.getAll();
+    expect(remaining.map((n) => n.id).toList(), ['note-2']);
+  });
 }

@@ -53,6 +53,28 @@ class SharedPreferencesNoteRepository implements NoteRepository {
   }
 
   @override
+  Future<void> saveOne(Note note) async {
+    final notes = await getAll();
+    final index = notes.indexWhere((item) => item.id == note.id);
+    if (index == -1) {
+      notes.insert(0, note);
+    } else {
+      notes[index] = note;
+    }
+    await saveAll(notes);
+  }
+
+  @override
+  Future<bool> deleteById(String noteId) async {
+    final notes = await getAll();
+    final initialLength = notes.length;
+    notes.removeWhere((item) => item.id == noteId);
+    if (notes.length == initialLength) return false;
+    await saveAll(notes);
+    return true;
+  }
+
+  @override
   Future<bool> updateById(
     String noteId,
     void Function(Note note) update,

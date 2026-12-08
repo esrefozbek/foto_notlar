@@ -5,5 +5,9 @@ abstract interface class NoteRepository {
 
   Future<void> saveAll(List<Note> notes);
 
+  Future<void> saveOne(Note note);
+
+  Future<bool> deleteById(String noteId);
+
   Future<bool> updateById(String noteId, void Function(Note note) update);
 }

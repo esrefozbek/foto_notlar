@@ -144,6 +144,8 @@ class _CompactLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sectionTitles = _extractSectionTitles(note);
+    final hasContent = note.content.trim().isNotEmpty;
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -164,15 +166,27 @@ class _CompactLayout extends StatelessWidget {
                   const SizedBox(height: 4),
                   _BadgeRow(note: note, singleLine: equalHeight),
                 ],
-                const SizedBox(height: 4),
-                _MarkdownSnippet(
-                  data: note.content,
-                  maxLines: equalHeight ? 1 : 2,
-                  style: _noteFontStyle(
-                    note.fontFamily,
-                    base: TextStyle(fontSize: 13, color: secondaryTextColor),
+                if (sectionTitles.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  _SectionTitlesLine(
+                    titles: sectionTitles,
+                    textColor: textColor,
+                    fontFamily: note.fontFamily,
                   ),
-                ),
+                ],
+                if (!equalHeight || sectionTitles.isEmpty) ...[
+                  const SizedBox(height: 4),
+                  _MarkdownSnippet(
+                    data: hasContent ? note.content : '',
+                    maxLines: equalHeight
+                        ? 1
+                        : (sectionTitles.isNotEmpty ? 1 : 2),
+                    style: _noteFontStyle(
+                      note.fontFamily,
+                      base: TextStyle(fontSize: 13, color: secondaryTextColor),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -219,6 +233,7 @@ class _GridLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sectionTitles = _extractSectionTitles(note);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -305,6 +320,14 @@ class _GridLayout extends StatelessWidget {
                   const SizedBox(height: 3),
                   _BadgeRow(note: note),
                 ],
+                if (sectionTitles.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  _SectionTitlesLine(
+                    titles: sectionTitles,
+                    textColor: textColor,
+                    fontFamily: note.fontFamily,
+                  ),
+                ],
                 const SizedBox(height: 4),
                 Expanded(
                   child: _MarkdownSnippet(
@@ -340,6 +363,57 @@ class _GridLayout extends StatelessWidget {
 }
 
 // ── Küçük yardımcı widget'lar ────────────────────────────────────────────────
+
+List<String> _extractSectionTitles(Note note) => note.textBlocks
+    .map(
+      (block) => block.title
+          .replaceAll(RegExp(r'^[#>\-\s]+'), '')
+          .replaceAll(RegExp(r'[*_`]+'), '')
+          .trim(),
+    )
+    .where((title) => title.isNotEmpty)
+    .toList();
+
+class _SectionTitlesLine extends StatelessWidget {
+  const _SectionTitlesLine({
+    required this.titles,
+    required this.textColor,
+    required this.fontFamily,
+  });
+
+  final List<String> titles;
+  final Color textColor;
+  final String fontFamily;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(
+          Icons.segment_rounded,
+          size: 14,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            titles.join(' • '),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _noteFontStyle(
+              fontFamily,
+              base: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: textColor.withValues(alpha: 0.85),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
 
 /// Kartlarda Markdown işaretlerini gizleyip kısa, biçimlendirilmiş bir özet gösterir.
 class _MarkdownSnippet extends StatelessWidget {

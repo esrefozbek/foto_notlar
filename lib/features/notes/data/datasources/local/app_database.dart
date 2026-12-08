@@ -96,6 +96,13 @@ class NotesDao extends DatabaseAccessor<AppDatabase> with _$NotesDaoMixin {
     await into(notes).insertOnConflictUpdate(_toCompanion(note));
   }
 
+  Future<bool> deleteById(String noteId) async {
+    final deletedCount = await (delete(
+      notes,
+    )..where((note) => note.id.equals(noteId))).go();
+    return deletedCount > 0;
+  }
+
   NotesCompanion _toCompanion(entity.Note note) => NotesCompanion.insert(
     id: note.id,
     title: note.title,

@@ -38,6 +38,25 @@ class DriftNoteRepository implements NoteRepository {
   }
 
   @override
+  Future<void> saveOne(Note note) async {
+    await NoteFileStorage.persistNoteContent(note);
+    await _database.notesDao.saveOne(note);
+  }
+
+  @override
+  Future<bool> deleteById(String noteId) async {
+    final allBefore = await _database.notesDao.getAll();
+    final deleted = await _database.notesDao.deleteById(noteId);
+    if (!deleted) return false;
+    final remaining = allBefore.where((note) => note.id != noteId).toList();
+    await NoteFileStorage.deleteUnreferenced(
+      NoteFileStorage.pathsForNotes(allBefore),
+      NoteFileStorage.pathsForNotes(remaining),
+    );
+    return true;
+  }
+
+  @override
   Future<bool> updateById(
     String noteId,
     void Function(Note note) update,
