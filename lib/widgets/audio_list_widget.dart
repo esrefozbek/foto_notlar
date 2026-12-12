@@ -7,12 +7,14 @@ import 'package:material_ui/material_ui.dart';
 import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
 import 'rename_item_dialog.dart';
+import 'selection_indicator.dart';
 
 class AudioListWidget extends StatefulWidget {
   final List<AudioItem> audios;
   final Function(int index) onDelete;
   final Function(int index, String newName) onRename;
   final Function(int index)? onTransfer;
+  final Function(int index)? onShare;
   final Color? accentColor;
   final bool selectionMode;
   final Set<String> selectedIds;
@@ -25,6 +27,7 @@ class AudioListWidget extends StatefulWidget {
     required this.onDelete,
     required this.onRename,
     this.onTransfer,
+    this.onShare,
     this.accentColor,
     this.selectionMode = false,
     this.selectedIds = const {},
@@ -285,15 +288,9 @@ class _AudioListWidgetState extends State<AudioListWidget> {
 
                         // Menü (⋮)
                         if (widget.selectionMode)
-                          Icon(
-                            isSelected
-                                ? Icons.check_circle_rounded
-                                : Icons.radio_button_unchecked_rounded,
-                            color: isSelected
-                                ? color
-                                : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
+                          SelectionIndicator(
+                            isSelected: isSelected,
+                            accentColor: color,
                           )
                         else
                           PopupMenuButton<String>(
@@ -309,6 +306,8 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                                 _showRenameDialog(index, audio);
                               } else if (val == 'transfer') {
                                 widget.onTransfer?.call(index);
+                              } else if (val == 'share') {
+                                widget.onShare?.call(index);
                               } else if (val == 'delete') {
                                 if (isCurrent) await _audioPlayer.stop();
                                 widget.onDelete(index);
@@ -325,6 +324,17 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                                   ],
                                 ),
                               ),
+                              if (widget.onShare != null)
+                                const PopupMenuItem(
+                                  value: 'share',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.share_outlined, size: 18),
+                                      SizedBox(width: 8),
+                                      Text('Paylaş'),
+                                    ],
+                                  ),
+                                ),
                               if (widget.onTransfer != null)
                                 const PopupMenuItem(
                                   value: 'transfer',

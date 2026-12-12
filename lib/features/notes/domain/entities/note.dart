@@ -167,12 +167,33 @@ class VideoItem {
 class LocationItem {
   final double latitude;
   final double longitude;
+
+  /// GPS doğruluğu (metre). Manuel girişte null olabilir.
+  final double? accuracy;
+
+  /// Deniz seviyesinden yükseklik (metre).
+  final double? altitude;
+
+  /// Hareket yönü (derece, 0-360).
+  final double? heading;
+
+  /// Anlık hız (m/s).
+  final double? speed;
+
+  /// Konumun alındığı an.
+  final DateTime? capturedAt;
+
   final String? placeName;
   final String? address;
 
   LocationItem({
     required this.latitude,
     required this.longitude,
+    this.accuracy,
+    this.altitude,
+    this.heading,
+    this.speed,
+    this.capturedAt,
     this.placeName,
     this.address,
   });
@@ -180,6 +201,11 @@ class LocationItem {
   Map<String, dynamic> toMap() => {
     'latitude': latitude,
     'longitude': longitude,
+    'accuracy': accuracy,
+    'altitude': altitude,
+    'heading': heading,
+    'speed': speed,
+    'capturedAt': capturedAt?.toIso8601String(),
     'placeName': placeName,
     'address': address,
   };
@@ -187,8 +213,40 @@ class LocationItem {
   factory LocationItem.fromMap(Map<String, dynamic> map) => LocationItem(
     latitude: (map['latitude'] as num?)?.toDouble() ?? 0.0,
     longitude: (map['longitude'] as num?)?.toDouble() ?? 0.0,
+    accuracy: (map['accuracy'] as num?)?.toDouble(),
+    altitude: (map['altitude'] as num?)?.toDouble(),
+    heading: (map['heading'] as num?)?.toDouble(),
+    speed: (map['speed'] as num?)?.toDouble(),
+    capturedAt: DateTime.tryParse(map['capturedAt'] as String? ?? ''),
     placeName: map['placeName'] as String?,
     address: map['address'] as String?,
+  );
+
+  LocationItem copyWith({
+    double? latitude,
+    double? longitude,
+    double? accuracy,
+    double? altitude,
+    double? heading,
+    double? speed,
+    DateTime? capturedAt,
+    String? placeName,
+    String? address,
+  }) => LocationItem(
+    latitude: latitude ?? this.latitude,
+    longitude: longitude ?? this.longitude,
+    accuracy: accuracy ?? this.accuracy,
+    altitude: altitude ?? this.altitude,
+    heading: heading ?? this.heading,
+    speed: speed ?? this.speed,
+    capturedAt: capturedAt ?? this.capturedAt,
+    placeName: placeName ?? this.placeName,
+    address: address ?? this.address,
+  );
+
+  /// Konumu Google Maps uygulamasında/sitesinde açar.
+  Uri get googleMapsUri => Uri.parse(
+    'https://www.google.com/maps/search/?api=1&query=$latitude,$longitude',
   );
 
   String get displayName => placeName ?? address ?? '$latitude, $longitude';
@@ -327,7 +385,7 @@ class Note {
   bool isPinned;
   bool isArchived;
   int orderIndex;
-  LocationItem? location;
+  List<LocationItem> locations;
   List<ChangeLogEntry> changeLogs;
   List<NoteTextBlock> textBlocks;
   DateTime? reminderDateTime;
@@ -364,7 +422,7 @@ class Note {
     this.isPinned = false,
     this.isArchived = false,
     this.orderIndex = 0,
-    this.location,
+    List<LocationItem>? locations,
     List<ChangeLogEntry>? changeLogs,
     List<NoteTextBlock>? textBlocks,
     this.reminderDateTime,
@@ -377,6 +435,7 @@ class Note {
        videos = videos ?? [],
        changeLogs = changeLogs ?? [],
        textBlocks = textBlocks ?? [],
+       locations = locations ?? [],
        aiKeywords = aiKeywords ?? [];
 
   bool get hasImages => imagesFilePaths.isNotEmpty;
@@ -405,7 +464,7 @@ class Note {
   bool get hasAudio => audios.isNotEmpty;
   bool get hasDocuments => documents.isNotEmpty;
   bool get hasVideos => videos.isNotEmpty;
-  bool get hasLocation => location != null;
+  bool get hasLocation => locations.isNotEmpty;
   bool get hasReminder => reminderDateTime != null;
   bool get isReminderExpired =>
       reminderDateTime != null && reminderDateTime!.isBefore(DateTime.now());
@@ -459,7 +518,7 @@ class Note {
     'isPinned': isPinned,
     'isArchived': isArchived,
     'orderIndex': orderIndex,
-    'location': location?.toMap(),
+    'locations': locations.map((l) => l.toMap()).toList(),
     'changeLogs': changeLogs.map((c) => c.toMap()).toList(),
     'reminderDateTime': reminderDateTime?.toIso8601String(),
     'aiVisualSummary': aiVisualSummary,
@@ -513,11 +572,11 @@ class Note {
         .map((item) => VideoItem.fromMap(item as Map<String, dynamic>))
         .toList();
 
-    // Konum
-    LocationItem? location;
-    if (map['location'] != null) {
-      location = LocationItem.fromMap(map['location'] as Map<String, dynamic>);
-    }
+    // Konumlar
+    final locations = (map['locations'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(LocationItem.fromMap)
+        .toList();
 
     // Değişiklik geçmişi
     List<ChangeLogEntry> changeLogs = [];
@@ -563,7 +622,7 @@ class Note {
       isPinned: map['isPinned'] ?? false,
       isArchived: map['isArchived'] ?? false,
       orderIndex: map['orderIndex'] ?? 0,
-      location: location,
+      locations: locations,
       changeLogs: changeLogs,
       reminderDateTime: map['reminderDateTime'] != null
           ? DateTime.tryParse(map['reminderDateTime'])

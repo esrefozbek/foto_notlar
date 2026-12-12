@@ -35,6 +35,7 @@ dependencies:
   cupertino_icons: ^2.0.0
   image_picker: ^1.2.4
   intl: ^0.20.3
+  flutter_riverpod: ^2.6.1
   shared_preferences: ^2.5.6
   local_auth: ^3.0.2
   crypto: ^3.0.8
@@ -46,7 +47,7 @@ dependencies:
   file_picker: ^13.3.1
   open_filex: ^5.0.0
   video_player: ^2.14.1
-  ym_video_thumbnail: ^1.0.0
+  ym_video_thumbnail: ^2.0.0
   web: ^1.1.1
   flutter_local_notifications: ^23.0.2
   timezone: ^0.11.2
@@ -61,6 +62,8 @@ dependencies:
   flutter_markdown_plus: ^1.0.12
   google_fonts: ^9.0.0
   flex_color_picker: ^4.0.0
+  url_launcher: ^6.3.3
+  geolocator: ^14.0.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

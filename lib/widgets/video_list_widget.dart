@@ -11,12 +11,14 @@ import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
 import 'note_file_image.dart';
 import 'rename_item_dialog.dart';
+import 'selection_indicator.dart';
 
 class VideoListWidget extends StatelessWidget {
   final List<VideoItem> videos;
   final Function(int index) onDelete;
   final Function(int index, String newName) onRename;
   final Function(int index)? onTransfer;
+  final Function(int index)? onShare;
   final Function(int index)? onGenerateThumbnail;
   final Color? accentColor;
   final bool selectionMode;
@@ -30,6 +32,7 @@ class VideoListWidget extends StatelessWidget {
     required this.onDelete,
     required this.onRename,
     this.onTransfer,
+    this.onShare,
     this.onGenerateThumbnail,
     this.accentColor,
     this.selectionMode = false,
@@ -291,13 +294,9 @@ class VideoListWidget extends StatelessWidget {
 
                     // Menü
                     if (selectionMode)
-                      Icon(
-                        isSelected
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        color: isSelected
-                            ? accentColor
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      SelectionIndicator(
+                        isSelected: isSelected,
+                        accentColor: accentColor,
                       )
                     else
                       PopupMenuButton<String>(
@@ -315,6 +314,8 @@ class VideoListWidget extends StatelessWidget {
                             _showRenameDialog(context, index);
                           } else if (val == 'transfer') {
                             onTransfer?.call(index);
+                          } else if (val == 'share') {
+                            onShare?.call(index);
                           } else if (val == 'thumbnail') {
                             onGenerateThumbnail?.call(index);
                           } else if (val == 'delete') {
@@ -369,6 +370,17 @@ class VideoListWidget extends StatelessWidget {
                               ],
                             ),
                           ),
+                          if (onShare != null)
+                            const PopupMenuItem(
+                              value: 'share',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.share_outlined, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Paylaş'),
+                                ],
+                              ),
+                            ),
                           if (onTransfer != null)
                             const PopupMenuItem(
                               value: 'transfer',

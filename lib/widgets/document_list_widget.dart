@@ -2,11 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/note.dart';
 import '../services/document_service.dart';
+import 'selection_indicator.dart';
 
 class DocumentListWidget extends StatelessWidget {
   final List<DocumentItem> documents;
   final Function(int index) onDelete;
   final Function(int index)? onTransfer;
+  final Function(int index)? onShare;
   final Color? accentColor;
   final bool selectionMode;
   final Set<String> selectedIds;
@@ -18,6 +20,7 @@ class DocumentListWidget extends StatelessWidget {
     required this.documents,
     required this.onDelete,
     this.onTransfer,
+    this.onShare,
     this.accentColor,
     this.selectionMode = false,
     this.selectedIds = const {},
@@ -204,13 +207,9 @@ class DocumentListWidget extends StatelessWidget {
 
                     // Menü (⋮)
                     if (selectionMode)
-                      Icon(
-                        isSelected
-                            ? Icons.check_circle_rounded
-                            : Icons.radio_button_unchecked_rounded,
-                        color: isSelected
-                            ? color
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      SelectionIndicator(
+                        isSelected: isSelected,
+                        accentColor: color,
                       )
                     else
                       PopupMenuButton<String>(
@@ -231,6 +230,8 @@ class DocumentListWidget extends StatelessWidget {
                             }
                           } else if (val == 'transfer') {
                             onTransfer?.call(index);
+                          } else if (val == 'share') {
+                            onShare?.call(index);
                           } else if (val == 'delete') {
                             onDelete(index);
                           }
@@ -246,6 +247,17 @@ class DocumentListWidget extends StatelessWidget {
                               ],
                             ),
                           ),
+                          if (onShare != null)
+                            const PopupMenuItem(
+                              value: 'share',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.share_outlined, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Paylaş'),
+                                ],
+                              ),
+                            ),
                           if (onTransfer != null)
                             const PopupMenuItem(
                               value: 'transfer',

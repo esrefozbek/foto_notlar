@@ -628,9 +628,11 @@ class _BadgeRow extends StatelessWidget {
           color: Colors.red,
         ),
       if (note.hasLocation)
-        const _Badge(
+        _Badge(
           icon: Icons.location_on_rounded,
-          label: 'Konum',
+          label: note.locations.length > 1
+              ? '${note.locations.length} Konum'
+              : 'Konum',
           color: Colors.green,
         ),
       if (note.hasReminder)

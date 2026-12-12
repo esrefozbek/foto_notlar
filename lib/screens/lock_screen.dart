@@ -480,6 +480,8 @@ class _LockScreenState extends State<LockScreen> {
   }
 
   Widget _buildKeypadButton(String label, {required VoidCallback onTap}) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(40),
@@ -487,11 +489,18 @@ class _LockScreenState extends State<LockScreen> {
         width: 72,
         height: 72,
         decoration: BoxDecoration(
-          color: Colors.white,
+          // Sabit beyaz yerine tema yüzeyi: koyu temada koyu tuş +
+          // açık rakam, açık temada beyaz tuş + koyu rakam.
+          color: colorScheme.surface,
           shape: BoxShape.circle,
+          border: Border.all(
+            color: colorScheme.outlineVariant.withValues(
+              alpha: isDark ? 0.8 : 0.5,
+            ),
+          ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.04),
+              color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.04),
               blurRadius: 8,
               offset: const Offset(0, 3),
             ),
@@ -503,7 +512,7 @@ class _LockScreenState extends State<LockScreen> {
           style: TextStyle(
             fontSize: 26,
             fontWeight: FontWeight.w600,
-            color: Theme.of(context).colorScheme.onSurface,
+            color: colorScheme.onSurface,
           ),
         ),
       ),

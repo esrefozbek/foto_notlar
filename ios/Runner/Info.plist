@@ -26,6 +26,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Konuşmanızı not metnine dönüştürmek için mikrofon erişimi gerekir.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Notunuza mevcut konumunuzu eklemek için konum erişimi gerekir.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Konuşmanızı not metnine dönüştürmek için konuşma tanıma kullanılır.</string>
 	<key>LSRequiresIPhoneOS</key>

@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'core/providers.dart';
 import 'screens/home_screen.dart';
 import 'screens/lock_screen.dart';
 import 'services/alarm_service.dart';
@@ -14,80 +16,75 @@ void main() async {
   await NoteStorage.initialize();
   await AlarmService.initialize();
   await AppThemeController.instance.load();
-  runApp(const PhotoNotesApp());
+  runApp(const ProviderScope(child: PhotoNotesApp()));
 }
 
-class PhotoNotesApp extends StatelessWidget {
+class PhotoNotesApp extends ConsumerWidget {
   const PhotoNotesApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: AppThemeController.instance,
-      builder: (context, _) {
-        final palette = AppThemeController.instance.palette;
-        final brightness = palette.brightness;
-        final scheme = ColorScheme.fromSeed(
-          seedColor: palette.primary,
-          brightness: brightness,
-          primary: palette.primary,
-          onPrimary:
-              ThemeData.estimateBrightnessForColor(palette.primary) ==
-                  Brightness.dark
-              ? Colors.white
-              : Colors.black,
-          secondary: palette.accent,
-          onSecondary:
-              ThemeData.estimateBrightnessForColor(palette.accent) ==
-                  Brightness.dark
-              ? Colors.white
-              : Colors.black,
-          surface: palette.surface,
-          onSurface: palette.text,
-          onSurfaceVariant: palette.secondaryText,
-          outline: palette.border,
-          outlineVariant: palette.border,
-          error: const Color(0xFFB3261E),
-        );
-        return MaterialApp(
-          title: 'Fotoğraflı Notlar',
-          debugShowCheckedModeBanner: false,
-          theme: ThemeData(
-            useMaterial3: true,
-            brightness: brightness,
-            colorScheme: scheme,
-            scaffoldBackgroundColor: palette.background,
-            canvasColor: palette.surface,
-            cardColor: palette.surface,
-            dividerColor: palette.border,
-            appBarTheme: AppBarTheme(
-              backgroundColor: palette.surface,
-              foregroundColor: palette.text,
-              elevation: 0,
-              scrolledUnderElevation: 1,
-              centerTitle: false,
-            ),
-            iconTheme: IconThemeData(color: palette.secondaryText),
-            inputDecorationTheme: InputDecorationTheme(
-              filled: true,
-              fillColor: palette.surface,
-              labelStyle: TextStyle(color: palette.secondaryText),
-              hintStyle: TextStyle(color: palette.secondaryText),
-              border: OutlineInputBorder(
-                borderSide: BorderSide(color: palette.border),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(color: palette.border),
-              ),
-            ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final palette = ref.watch(appThemeControllerProvider).palette;
+    final brightness = palette.brightness;
+    final scheme = ColorScheme.fromSeed(
+      seedColor: palette.primary,
+      brightness: brightness,
+      primary: palette.primary,
+      onPrimary:
+          ThemeData.estimateBrightnessForColor(palette.primary) ==
+              Brightness.dark
+          ? Colors.white
+          : Colors.black,
+      secondary: palette.accent,
+      onSecondary:
+          ThemeData.estimateBrightnessForColor(palette.accent) ==
+              Brightness.dark
+          ? Colors.white
+          : Colors.black,
+      surface: palette.surface,
+      onSurface: palette.text,
+      onSurfaceVariant: palette.secondaryText,
+      outline: palette.border,
+      outlineVariant: palette.border,
+      error: const Color(0xFFB3261E),
+    );
+    return MaterialApp(
+      title: 'Fotoğraflı Notlar',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        brightness: brightness,
+        colorScheme: scheme,
+        scaffoldBackgroundColor: palette.background,
+        canvasColor: palette.surface,
+        cardColor: palette.surface,
+        dividerColor: palette.border,
+        appBarTheme: AppBarTheme(
+          backgroundColor: palette.surface,
+          foregroundColor: palette.text,
+          elevation: 0,
+          scrolledUnderElevation: 1,
+          centerTitle: true,
+        ),
+        iconTheme: IconThemeData(color: palette.secondaryText),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: palette.surface,
+          labelStyle: TextStyle(color: palette.secondaryText),
+          hintStyle: TextStyle(color: palette.secondaryText),
+          border: OutlineInputBorder(
+            borderSide: BorderSide(color: palette.border),
           ),
-          builder: (context, child) => DefaultTextStyle.merge(
-            style: TextStyle(color: palette.text),
-            child: child ?? const SizedBox.shrink(),
+          enabledBorder: OutlineInputBorder(
+            borderSide: BorderSide(color: palette.border),
           ),
-          home: const AuthGate(),
-        );
-      },
+        ),
+      ),
+      builder: (context, child) => DefaultTextStyle.merge(
+        style: TextStyle(color: palette.text),
+        child: child ?? const SizedBox.shrink(),
+      ),
+      home: const AuthGate(),
     );
   }
 }

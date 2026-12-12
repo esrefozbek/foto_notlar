@@ -46,29 +46,45 @@ class HomeDrawer extends StatelessWidget {
 
     return Drawer(
       child: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+        child: ListTileTheme(
+          data: ListTileThemeData(
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            horizontalTitleGap: 10,
+            minLeadingWidth: 28,
+            titleTextStyle: theme.textTheme.bodyMedium?.copyWith(
+              color: colorScheme.onSurface,
+              fontWeight: FontWeight.w500,
+            ),
+            subtitleTextStyle: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+            iconColor: colorScheme.onSurfaceVariant,
+          ),
+          child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 4),
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
               child: Row(
                 children: [
                   CircleAvatar(
-                    radius: 22,
+                    radius: 18,
                     backgroundColor: colorScheme.primaryContainer,
                     child: Icon(
                       Icons.note_alt_rounded,
                       color: colorScheme.onPrimaryContainer,
                     ),
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           'Fotoğraflı Notlar',
-                          style: theme.textTheme.titleMedium?.copyWith(
+                          style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -86,7 +102,7 @@ class HomeDrawer extends StatelessWidget {
                 ],
               ),
             ),
-            const Divider(height: 16),
+            const Divider(height: 12),
             _DrawerSectionHeader(title: 'Notlar ve Yapay Zeka'),
             ListTile(
               leading: const Icon(Icons.archive_outlined),
@@ -104,7 +120,7 @@ class HomeDrawer extends StatelessWidget {
               title: const Text('Yapay Zeka (AI) Arama & İndeks'),
               onTap: () => _selectAndClose(context, onOpenAiSettings),
             ),
-            const Divider(height: 16),
+            const Divider(height: 12),
             _DrawerSectionHeader(title: 'Görünüm'),
             ListTile(
               leading: const Icon(Icons.palette_outlined),
@@ -124,18 +140,26 @@ class HomeDrawer extends StatelessWidget {
             ),
             ListTile(
               leading: const Icon(Icons.tune_rounded),
-              title: const Text('Üst ve alt çubuk görünümü'),
+              title: const Text('Alt çubuk görünümü'),
               onTap: () =>
                   _selectAndClose(context, onOpenBarAppearanceSettings),
             ),
             SwitchListTile(
-              secondary: const Icon(Icons.view_agenda_outlined),
+              secondary: Icon(
+                Icons.view_agenda_outlined,
+                color: colorScheme.onSurfaceVariant,
+              ),
               title: const Text('Liste kartları eşit yükseklikte'),
               value: useUniformListCardHeight,
+              activeThumbColor: colorScheme.onPrimary,
+              activeTrackColor: colorScheme.primary,
+              inactiveThumbColor: colorScheme.onSurface,
+              inactiveTrackColor: colorScheme.outlineVariant,
+              trackOutlineColor: WidgetStatePropertyAll(colorScheme.outline),
               onChanged: (_) =>
                   _selectAndClose(context, onToggleUniformListCardHeight),
             ),
-            const Divider(height: 16),
+            const Divider(height: 12),
             _DrawerSectionHeader(title: 'Güvenlik ve Yedekleme'),
             ListTile(
               leading: const Icon(Icons.lock_outline_rounded),
@@ -158,6 +182,7 @@ class HomeDrawer extends StatelessWidget {
               onTap: () => _selectAndClose(context, onExportSqliteDatabase),
             ),
           ],
+          ),
         ),
       ),
     );
@@ -173,7 +198,7 @@ class _DrawerSectionHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 2),
       child: Text(
         title,
         style: theme.textTheme.labelMedium?.copyWith(

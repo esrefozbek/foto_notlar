@@ -82,7 +82,7 @@ class _WordColorPickerDialogState extends State<WordColorPickerDialog> {
             pickerTypeLabels: const {
               ColorPickerType.primary: 'Ana renkler',
               ColorPickerType.accent: 'Vurgu renkleri',
-              ColorPickerType.bw: 'Siyah / beyaz',
+              ColorPickerType.bw: 'Siyah-beyaz',
               ColorPickerType.wheel: 'Renk çarkı',
             },
             pickersEnabled: const {

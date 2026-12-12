@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts_lite.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -23,7 +24,9 @@ import '../../../../widgets/voice_recorder_dialog.dart';
 import '../../../../widgets/video_list_widget.dart';
 import '../../../../widgets/word_color_picker_dialog.dart';
 import '../../../../widgets/location_picker_widget.dart';
+import '../../../../services/location_service.dart';
 import '../../../../widgets/note_file_image.dart';
+import '../../../../widgets/selection_indicator.dart';
 import '../../../../services/ai_service.dart';
 import '../../../../services/alarm_service.dart';
 import '../../../../services/media_import_service.dart';
@@ -37,7 +40,16 @@ class NoteEditScreen extends StatefulWidget {
   final Note? note;
   final List<Note> navigationNotes;
 
-  const NoteEditScreen({super.key, this.note, this.navigationNotes = const []});
+  /// Ana sayfadaki "Konum" hızlı ekleme seçeneğinden gelindiğinde,
+  /// editörün hazır konumla açılmasını sağlar.
+  final LocationItem? initialLocation;
+
+  const NoteEditScreen({
+    super.key,
+    this.note,
+    this.navigationNotes = const [],
+    this.initialLocation,
+  });
 
   @override
   State<NoteEditScreen> createState() => _NoteEditScreenState();
@@ -50,7 +62,23 @@ void _prependChangeLog(List<ChangeLogEntry> logs, ChangeLogEntry entry) {
   }
 }
 
-enum _SelectableMediaType { image, audio, document, video }
+enum _SelectableMediaType {
+  image,
+  audio,
+  document,
+  video,
+  location,
+  textBlock,
+}
+
+extension _SelectableMediaTypeX on _SelectableMediaType {
+  /// Dosya yolu olan türler; içerik tekrar kontrolünde kullanılır.
+  bool get isFileBacked =>
+      this == _SelectableMediaType.image ||
+      this == _SelectableMediaType.audio ||
+      this == _SelectableMediaType.document ||
+      this == _SelectableMediaType.video;
+}
 
 enum _PhotoSizeChoice { compact, medium, custom }
 
@@ -86,7 +114,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   int? _textSectionsHeaderColorValue;
   late double _textSectionsHeaderFontSize;
   late String _selectedFont;
-  LocationItem? _location;
+  final List<LocationItem> _locations = [];
   String? _coverThumbnailPath;
   String? _backgroundImagePath;
   bool _hideAppBackground = false;
@@ -122,7 +150,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   late List<({String id, String name})> _originalAudioRefs;
   late List<({String id, String name})> _originalDocRefs;
   late List<({String id, String name})> _originalVideoRefs;
-  LocationItem? _originalLocation;
+  late List<LocationItem> _originalLocations;
   String? _originalCoverThumbnailPath;
   String? _originalBackgroundImagePath;
   late bool _originalHideAppBackground;
@@ -136,13 +164,19 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   DateTime? _originalReminder;
   late bool _originalPinned;
 
-  bool _locationsEqual(LocationItem? a, LocationItem? b) {
-    if (identical(a, b)) return true;
-    if (a == null || b == null) return false;
-    return a.latitude == b.latitude &&
-        a.longitude == b.longitude &&
-        a.placeName == b.placeName &&
-        a.address == b.address;
+  bool _locationsEqual(List<LocationItem> a, List<LocationItem> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      final first = a[i];
+      final second = b[i];
+      if (first.latitude != second.latitude ||
+          first.longitude != second.longitude ||
+          first.placeName != second.placeName ||
+          first.address != second.address) {
+        return false;
+      }
+    }
+    return true;
   }
 
   bool _imagesChanged() {
@@ -333,7 +367,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
 
   void _beginMediaSelection(_SelectableMediaType type, String id) {
     if (_isMediaSelected(type, id)) return;
-    setState(() => _selectedMedia.add((type: type, id: id)));
+    // Seçim moduna girerken kısa dokunsal geri bildirim ve klavyeyi kapat.
+    HapticFeedback.selectionClick();
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      // Seçim modu sıralama modunu kapatır.
+      _isReorderingTextBlocks = false;
+      _selectedMedia.add((type: type, id: id));
+    });
   }
 
   void _toggleMediaSelection(_SelectableMediaType type, String id) {
@@ -350,22 +391,116 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     setState(_selectedMedia.clear);
   }
 
+  // ── Konum seçim kimliği ──
+  // LocationItem'ın kalıcı bir id'si yok; seçim sırasında listedeki
+  // konumu indeksle temsil ediyoruz. Seçim modunda liste değişmediği
+  // için bu güvenli.
+  static const String _locationSelectionPrefix = 'loc:';
+
+  String _locationSelectionId(int index) => '$_locationSelectionPrefix$index';
+
+  int? _locationIndexFromSelectionId(String id) {
+    if (!id.startsWith(_locationSelectionPrefix)) return null;
+    return int.tryParse(id.substring(_locationSelectionPrefix.length));
+  }
+
+  LocationItem? _resolveLocationSelection(String id) {
+    final index = _locationIndexFromSelectionId(id);
+    if (index == null || index < 0 || index >= _locations.length) return null;
+    return _locations[index];
+  }
+
+  bool _sameLocation(LocationItem a, LocationItem b) =>
+      a.latitude == b.latitude &&
+      a.longitude == b.longitude &&
+      a.placeName == b.placeName &&
+      a.address == b.address;
+
+  /// Notta seçilebilen her şey: medya + konumlar + metin bölümleri.
+  List<_SelectedMedia> get _allSelectableMedia => [
+    for (final path in _imagesFilePaths)
+      (type: _SelectableMediaType.image, id: path),
+    for (final audio in _audios)
+      (type: _SelectableMediaType.audio, id: audio.id),
+    for (final document in _documents)
+      (type: _SelectableMediaType.document, id: document.id),
+    for (final video in _videos)
+      (type: _SelectableMediaType.video, id: video.id),
+    for (var i = 0; i < _locations.length; i++)
+      (type: _SelectableMediaType.location, id: _locationSelectionId(i)),
+    for (final block in _textBlocks)
+      (type: _SelectableMediaType.textBlock, id: block.id),
+  ];
+
+  void _selectAllMedia() {
+    final all = _allSelectableMedia;
+    if (all.isEmpty) return;
+    setState(() {
+      _isReorderingTextBlocks = false;
+      _selectedMedia
+        ..clear()
+        ..addAll(all);
+    });
+  }
+
+  void _invertMediaSelection() {
+    final inverted = _allSelectableMedia
+        .toSet()
+        .difference(_selectedMedia)
+        .toList();
+    setState(() {
+      _selectedMedia
+        ..clear()
+        ..addAll(inverted);
+    });
+  }
+
+  /// Notdaki tüm metin bölümleri seçili mi? (Bölüm başlığındaki halka
+  /// ve toplu çerçeve bu bilgiye göre çizilir.)
+  bool get _allTextBlocksSelected =>
+      _textBlocks.isNotEmpty &&
+      _textBlocks.every(
+        (block) => _isMediaSelected(
+          _SelectableMediaType.textBlock,
+          block.id,
+        ),
+      );
+
+  bool get _someTextBlocksSelected =>
+      !_allTextBlocksSelected &&
+      _textBlocks.any(
+        (block) => _isMediaSelected(
+          _SelectableMediaType.textBlock,
+          block.id,
+        ),
+      );
+
+  /// Bölüm başlığının yanındaki halka: hepsi seçiliyse seçimi bırakır,
+  /// değilse tüm metin bölümlerini (alt notların tamamını) seçer.
+  void _toggleAllTextBlocksSelection() {
+    if (_textBlocks.isEmpty) return;
+    HapticFeedback.selectionClick();
+    final selectAll = !_allTextBlocksSelected;
+    setState(() {
+      _isReorderingTextBlocks = false;
+      _selectedMedia.removeWhere(
+        (item) => item.type == _SelectableMediaType.textBlock,
+      );
+      if (selectAll) {
+        for (final block in _textBlocks) {
+          _selectedMedia.add((
+            type: _SelectableMediaType.textBlock,
+            id: block.id,
+          ));
+        }
+      }
+    });
+  }
+
   Widget _buildMediaSelectionIndicator(bool isSelected) {
-    return Container(
-      width: 30,
-      height: 30,
-      decoration: BoxDecoration(
-        color: isSelected
-            ? Theme.of(context).colorScheme.primary
-            : Colors.black54,
-        shape: BoxShape.circle,
-        border: Border.all(color: Colors.white, width: 1.5),
-      ),
-      child: Icon(
-        isSelected ? Icons.check_rounded : Icons.add_rounded,
-        color: Colors.white,
-        size: 20,
-      ),
+    return SelectionIndicator(
+      isSelected: isSelected,
+      accentColor: Theme.of(context).colorScheme.primary,
     );
   }
 
@@ -520,7 +655,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         _bottomToolbarColorValue != _originalBottomToolbarColorValue) {
       return true;
     }
-    if (!_locationsEqual(_location, _originalLocation)) return true;
+    if (!_locationsEqual(_locations, _originalLocations)) return true;
     if (_reminderDateTime != _originalReminder) return true;
     if (_isPinned != _originalPinned) return true;
     return false;
@@ -825,7 +960,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     }
   }
 
-  Widget _buildTextBlockCard(NoteTextBlock block, int index) {
+  Widget _buildTextBlockCard(
+    NoteTextBlock block,
+    int index,
+    ThemeData appTheme,
+  ) {
     final theme = Theme.of(context);
     final titleController = _blockTitleControllers[block.id]!;
     final contentController = _blockContentControllers[block.id]!;
@@ -846,8 +985,12 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         fontWeight: FontWeight.w700,
       ),
     );
+    final isSelected = _isMediaSelected(
+      _SelectableMediaType.textBlock,
+      block.id,
+    );
 
-    return Column(
+    final content = Column(
       key: ValueKey(block.id),
       children: [
         Padding(
@@ -974,11 +1117,40 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                             ),
                           ),
                   ),
-                  PopupMenuButton<String>(
+                  // Menü, notun özel metin rengi yerine uygulama temasını
+                  // kullanmalı; aksi halde koyu notlarda açık menü üzerine
+                  // beyaz yazı/ikon gelir. Seçim modunda menü gizlenir.
+                  if (!_isSelectingMedia)
+                    Theme(
+                      data: appTheme,
+                      child: PopupMenuButton<String>(
                     tooltip: 'Bölüm işlemleri',
-                    icon: const Icon(Icons.more_vert_rounded),
+                    icon: Icon(
+                      Icons.more_vert_rounded,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    clipBehavior: Clip.antiAlias,
                     onSelected: (action) {
                       switch (action) {
+                        case 'select':
+                          _beginMediaSelection(
+                            _SelectableMediaType.textBlock,
+                            block.id,
+                          );
+                          break;
+                        case 'share':
+                          final shareText = _textBlockShareText(block);
+                          _shareFiles(
+                            const [],
+                            text: shareText,
+                            subject: titleController.text.trim().isEmpty
+                                ? 'Not'
+                                : titleController.text.trim(),
+                          );
+                          break;
                         case 'style':
                           _editTextBlockStyle(block);
                           break;
@@ -1000,6 +1172,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                       }
                     },
                     itemBuilder: (context) => [
+                      const PopupMenuItem(
+                        value: 'select',
+                        child: ListTile(
+                          leading: Icon(Icons.checklist_rounded),
+                          title: Text('Seç'),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
                       PopupMenuItem(
                         value: 'style',
                         child: ListTile(
@@ -1048,6 +1228,16 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                       if (titleController.text.trim().isNotEmpty ||
                           contentController.text.trim().isNotEmpty)
                         const PopupMenuItem(
+                          value: 'share',
+                          child: ListTile(
+                            leading: Icon(Icons.share_outlined),
+                            title: Text('Paylaş'),
+                            contentPadding: EdgeInsets.zero,
+                          ),
+                        ),
+                      if (titleController.text.trim().isNotEmpty ||
+                          contentController.text.trim().isNotEmpty)
+                        const PopupMenuItem(
                           value: 'transfer',
                           child: ListTile(
                             leading: Icon(Icons.drive_file_move_outlined),
@@ -1056,6 +1246,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                           ),
                         ),
                     ],
+                  ),
                   ),
                 ],
               ),
@@ -1140,9 +1331,69 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           ),
       ],
     );
+
+    // Seçim modunda: düzenleme kilitlenir, tüm bölüm (başlık + alt metin)
+    // tek dokunuşla seçilir. Böylece bölüm seçilince alt notları da seçilmiş olur.
+    if (_isSelectingMedia) {
+      // Hepsi seçiliyken tek bir grup çerçevesi yeterli; tek tek çift
+      // çerçeve görünmemesi için blok kendi kenarını gizler.
+      final hideOwnBorder = isSelected && _allTextBlocksSelected;
+      return Container(
+        key: ValueKey('text-block-selection-${block.id}'),
+        margin: const EdgeInsets.symmetric(vertical: 2),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? theme.colorScheme.primary.withValues(alpha: 0.08)
+              : null,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: hideOwnBorder
+                ? Colors.transparent
+                : isSelected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+            width: isSelected ? 1.6 : 1,
+          ),
+        ),
+        child: Stack(
+          children: [
+            AbsorbPointer(child: content),
+            Positioned.fill(
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _toggleMediaSelection(
+                    _SelectableMediaType.textBlock,
+                    block.id,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 6,
+              right: 6,
+              child: _buildMediaSelectionIndicator(isSelected),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Sıralama modunda uzun basma eklemiyoruz; Draggable ile çakışmasın.
+    if (_isReorderingTextBlocks) return content;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPress: () => _beginMediaSelection(
+        _SelectableMediaType.textBlock,
+        block.id,
+      ),
+      child: content,
+    );
   }
 
-  Widget _buildTextBlocksEditor() {
+  Widget _buildTextBlocksEditor(ThemeData appTheme) {
     final theme = Theme.of(context);
     final sectionHeaderColor = _textSectionsHeaderColorValue == null
         ? theme.textTheme.titleMedium?.color ?? theme.colorScheme.onSurface
@@ -1173,50 +1424,126 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                 icon: const Icon(Icons.check_rounded),
                 label: const Text('Sıralamayı bitir'),
               ),
-            TextButton.icon(
-              onPressed: _addTextBlock,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('Bölüm ekle'),
-            ),
+            // Seçim modunda başlığın yanında toplu seçim halkası:
+            // dokununca tüm metin bölümleri (alt notların tamamı) seçilir.
+            if (_textBlocks.isNotEmpty && _isSelectingMedia)
+              Tooltip(
+                message: _allTextBlocksSelected
+                    ? 'Metin bölümlerinin seçimini bırak'
+                    : 'Tüm metin bölümlerini seç',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: _toggleAllTextBlocksSelection,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildMediaSelectionIndicator(_allTextBlocksSelected),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Tümü',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: _allTextBlocksSelected
+                                ? theme.colorScheme.primary
+                                : sectionHeaderColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            // Boşken alttaki büyük "İlk metin bölümünü ekle" butonu tek
+            // oluşturucu olsun; buradaki küçük buton yalnızca en az bir
+            // bölüm varken görünür. Böylece aynı işi yapan iki buton olmaz.
+            if (_textBlocks.isNotEmpty && !_isSelectingMedia)
+              TextButton.icon(
+                onPressed: _addTextBlock,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Bölüm ekle'),
+              ),
           ],
         ),
         if (_textBlocks.isEmpty)
-          OutlinedButton.icon(
-            onPressed: _addTextBlock,
-            icon: const Icon(Icons.notes_rounded),
-            label: const Text('İlk metin bölümünü ekle'),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                onPressed: _addTextBlock,
+                icon: const Icon(Icons.notes_rounded),
+                label: const Text('İlk metin bölümünü ekle'),
+              ),
+            ),
           )
         else
-          Column(
-            children: List.generate(_textBlocks.length, (index) {
-              return DragTarget<int>(
-                onWillAcceptWithDetails: (details) =>
-                    details.data != index &&
-                    details.data >= 0 &&
-                    details.data < _textBlocks.length,
-                onAcceptWithDetails: (details) {
-                  setState(() {
-                    final block = _textBlocks.removeAt(details.data);
-                    _textBlocks.insert(index, block);
-                  });
-                },
-                builder: (context, candidates, rejected) => DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: candidates.isNotEmpty
-                        ? Border.all(
-                            color: theme.colorScheme.primary,
-                            width: 1.5,
-                          )
+          // Seçim modunda tüm metin bölümleri tek bir grup gibi çerçevelenir;
+          // halka ile "Tümü" seçildiğinde çerçeve vurgulanır.
+          Container(
+            padding: _someTextBlocksSelected || _allTextBlocksSelected
+                ? const EdgeInsets.symmetric(horizontal: 6, vertical: 4)
+                : EdgeInsets.zero,
+            decoration: _someTextBlocksSelected || _allTextBlocksSelected
+                ? BoxDecoration(
+                    color: _allTextBlocksSelected
+                        ? theme.colorScheme.primary.withValues(alpha: 0.05)
                         : null,
-                    color: candidates.isNotEmpty
-                        ? theme.colorScheme.primary.withValues(alpha: 0.06)
-                        : null,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: _allTextBlocksSelected
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.primary.withValues(alpha: 0.5),
+                      width: _allTextBlocksSelected ? 1.6 : 1,
+                    ),
+                  )
+                : null,
+            child: Column(
+              children: List.generate(_textBlocks.length, (index) {
+                return DragTarget<int>(
+                  onWillAcceptWithDetails: (details) =>
+                      details.data != index &&
+                      details.data >= 0 &&
+                      details.data < _textBlocks.length,
+                  onAcceptWithDetails: (details) {
+                    setState(() {
+                      final block = _textBlocks.removeAt(details.data);
+                      _textBlocks.insert(index, block);
+                    });
+                  },
+                  builder: (context, candidates, rejected) => DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: candidates.isNotEmpty
+                          ? Border.all(
+                              color: theme.colorScheme.primary,
+                              width: 1.5,
+                            )
+                          : null,
+                      color: candidates.isNotEmpty
+                          ? theme.colorScheme.primary.withValues(alpha: 0.06)
+                          : null,
+                    ),
+                    child: _buildTextBlockCard(
+                      _textBlocks[index],
+                      index,
+                      appTheme,
+                    ),
                   ),
-                  child: _buildTextBlockCard(_textBlocks[index], index),
-                ),
-              );
-            }),
+                );
+              }),
+            ),
           ),
         const SizedBox(height: 8),
         Divider(
@@ -1242,7 +1569,12 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _textSectionsHeaderColorValue = widget.note?.textSectionsHeaderColorValue;
     _textSectionsHeaderFontSize = widget.note?.textSectionsHeaderFontSize ?? 16;
     _selectedFont = widget.note?.fontFamily ?? 'default';
-    _location = widget.note?.location;
+    _locations
+      ..clear()
+      ..addAll(widget.note?.locations ?? const <LocationItem>[]);
+    if (widget.initialLocation != null) {
+      _locations.add(widget.initialLocation!);
+    }
     _coverThumbnailPath = widget.note?.coverThumbnailPath;
     _backgroundImagePath = widget.note?.backgroundImagePath;
     _hideAppBackground = widget.note?.hideAppBackground ?? false;
@@ -1306,7 +1638,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _originalTextSectionsHeaderFontSize = _textSectionsHeaderFontSize;
     _originalFont = _selectedFont;
     _syncOriginalMediaSnapshots();
-    _originalLocation = _location;
+    _originalLocations = List<LocationItem>.from(_locations);
     _originalCoverThumbnailPath = _coverThumbnailPath;
     _originalBackgroundImagePath = _backgroundImagePath;
     _originalHideAppBackground = _hideAppBackground;
@@ -1562,13 +1894,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       changes.add('Videolar güncellendi');
     }
 
-    if (!_locationsEqual(_location, _originalLocation)) {
-      if (_location == null) {
-        changes.add('Konum kaldırıldı');
-      } else if (_originalLocation == null) {
-        changes.add('Konum eklendi');
+    if (!_locationsEqual(_locations, _originalLocations)) {
+      final difference = _locations.length - _originalLocations.length;
+      if (difference == 0) {
+        changes.add('Konumlar güncellendi');
+      } else if (difference > 0) {
+        changes.add('$difference konum eklendi');
       } else {
-        changes.add('Konum güncellendi');
+        changes.add('${-difference} konum kaldırıldı');
       }
     }
     if (_reminderDateTime != _originalReminder) {
@@ -1684,38 +2017,47 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16.0),
-          child: Wrap(
-            children: [
-              const ListTile(
-                title: Text(
-                  'Ses Ekle',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      builder: (ctx) => Theme(
+        data: _overlayTheme(ctx),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16.0),
+            child: Wrap(
+              children: [
+                const ListTile(
+                  title: Text(
+                    'Ses Ekle',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
+                  ),
                 ),
-              ),
-              ListTile(
-                leading: Icon(
-                  Icons.mic,
-                  color: Theme.of(context).colorScheme.primary,
+                ListTile(
+                  leading: Icon(
+                    Icons.mic,
+                    color: Theme.of(ctx).colorScheme.primary,
+                  ),
+                  title: const Text('Mikrofonla Yeni Ses Kaydet'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _recordVoiceNote();
+                  },
                 ),
-                title: const Text('Mikrofonla Yeni Ses Kaydet'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _recordVoiceNote();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.music_note, color: Colors.blueAccent),
-                title: const Text('Cihazdan Ses / MP3 Dosyası Seç'),
-                subtitle: const Text('Müzik veya harici ses dosyaları'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickExternalAudioFile();
-                },
-              ),
-            ],
+                ListTile(
+                  leading: const Icon(
+                    Icons.music_note,
+                    color: Colors.blueAccent,
+                  ),
+                  title: const Text('Cihazdan Ses / MP3 Dosyası Seç'),
+                  subtitle: const Text('Müzik veya harici ses dosyaları'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _pickExternalAudioFile();
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1862,62 +2204,65 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16.0),
-          child: Wrap(
-            children: [
-              ListTile(
-                title: Text(
-                  _imagesFilePaths.isEmpty
-                      ? 'Fotoğraf Ekle'
-                      : 'Daha Fazla Fotoğraf Ekle',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
+      builder: (ctx) => Theme(
+        data: _overlayTheme(ctx),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16.0),
+            child: Wrap(
+              children: [
+                ListTile(
+                  title: Text(
+                    _imagesFilePaths.isEmpty
+                        ? 'Fotoğraf Ekle'
+                        : 'Daha Fazla Fotoğraf Ekle',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
                   ),
                 ),
-              ),
-              ListTile(
-                leading: const Icon(
-                  Icons.photo_library,
-                  color: Colors.blueAccent,
-                ),
-                title: const Text('Galeriden Seç (Çoklu Fotoğraf)'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickMultipleImages();
-                },
-              ),
-              ListTile(
-                leading: const Icon(
-                  Icons.camera_alt,
-                  color: Colors.deepOrangeAccent,
-                ),
-                title: const Text('Kamerayla Yeni Çek'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickCameraImage();
-                },
-              ),
-              if (_imagesFilePaths.isNotEmpty)
                 ListTile(
                   leading: const Icon(
-                    Icons.delete_sweep_outlined,
-                    color: Colors.redAccent,
+                    Icons.photo_library,
+                    color: Colors.blueAccent,
                   ),
-                  title: const Text(
-                    'Tüm Fotoğrafları Kaldır',
-                    style: TextStyle(color: Colors.redAccent),
-                  ),
+                  title: const Text('Galeriden Seç (Çoklu Fotoğraf)'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    setState(() {
-                      _imagesFilePaths.clear();
-                    });
+                    _pickMultipleImages();
                   },
                 ),
-            ],
+                ListTile(
+                  leading: const Icon(
+                    Icons.camera_alt,
+                    color: Colors.deepOrangeAccent,
+                  ),
+                  title: const Text('Kamerayla Yeni Çek'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _pickCameraImage();
+                  },
+                ),
+                if (_imagesFilePaths.isNotEmpty)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.delete_sweep_outlined,
+                      color: Colors.redAccent,
+                    ),
+                    title: const Text(
+                      'Tüm Fotoğrafları Kaldır',
+                      style: TextStyle(color: Colors.redAccent),
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      setState(() {
+                        _imagesFilePaths.clear();
+                      });
+                    },
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -2038,47 +2383,392 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16.0),
-          child: Wrap(
-            children: [
-              const ListTile(
-                title: Text(
-                  'Video Ekle',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      builder: (ctx) => Theme(
+        data: _overlayTheme(ctx),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16.0),
+            child: Wrap(
+              children: [
+                const ListTile(
+                  title: Text(
+                    'Video Ekle',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                    ),
+                  ),
                 ),
-              ),
-              if (!kIsWeb)
+                if (!kIsWeb)
+                  ListTile(
+                    leading: const Icon(
+                      Icons.videocam,
+                      color: Colors.redAccent,
+                    ),
+                    title: const Text('Kamerayla Video Kaydet'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _pickVideoFromCamera();
+                    },
+                  ),
                 ListTile(
-                  leading: const Icon(Icons.videocam, color: Colors.redAccent),
-                  title: const Text('Kamerayla Video Kaydet'),
+                  leading: const Icon(
+                    Icons.video_library,
+                    color: Colors.blueAccent,
+                  ),
+                  title: const Text('Galeriden Video Seç'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    _pickVideoFromCamera();
+                    _pickVideoFromGallery();
                   },
                 ),
-              ListTile(
-                leading: const Icon(
-                  Icons.video_library,
-                  color: Colors.blueAccent,
+                ListTile(
+                  leading: const Icon(
+                    Icons.folder_open,
+                    color: Colors.orange,
+                  ),
+                  title: const Text('Dosyadan Video Ekle (MP4, MOV...)'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _pickVideoFromFiles();
+                  },
                 ),
-                title: const Text('Galeriden Video Seç'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Nota Medya Ekleme (alt çubuk) ────────────────────────────────────────
+  /// Not ekranındaki açılır paneller uygulamanın yüzey rengini kullanır.
+  /// Panel yüzeyinin parlaklığına göre okunaklı bir metin rengi üretir.
+  ThemeData _overlayTheme(BuildContext context) {
+    final theme = Theme.of(context);
+    final surface = theme.colorScheme.surfaceContainerLow;
+    final isDark =
+        ThemeData.estimateBrightnessForColor(surface) == Brightness.dark;
+    final onSurface = isDark ? Colors.white : Colors.black87;
+    return theme.copyWith(
+      colorScheme: theme.colorScheme.copyWith(
+        onSurface: onSurface,
+        onSurfaceVariant: isDark ? Colors.white70 : Colors.black54,
+      ),
+      textTheme: theme.textTheme.apply(
+        bodyColor: onSurface,
+        displayColor: onSurface,
+      ),
+    );
+  }
+
+  Future<void> _showNoteQuickAddMenu() async {
+    final overlayTheme = _overlayTheme(context);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Theme(
+        data: overlayTheme,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              vertical: 16.0,
+              horizontal: 8.0,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Nota Ekle',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                    color: overlayTheme.colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 16,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    _buildNoteAddOption(
+                      icon: Icons.mic_rounded,
+                      label: 'Ses',
+                      color: overlayTheme.colorScheme.primary,
+                      textColor: overlayTheme.colorScheme.onSurface,
+                      onTap: () => Navigator.pop(ctx, 'audio'),
+                    ),
+                    _buildNoteAddOption(
+                      icon: Icons.videocam_rounded,
+                      label: 'Video',
+                      color: Colors.deepPurpleAccent,
+                      textColor: overlayTheme.colorScheme.onSurface,
+                      onTap: () => Navigator.pop(ctx, 'video'),
+                    ),
+                    _buildNoteAddOption(
+                      icon: Icons.attach_file_rounded,
+                      label: 'Belge',
+                      color: Colors.blueAccent,
+                      textColor: overlayTheme.colorScheme.onSurface,
+                      onTap: () => Navigator.pop(ctx, 'document'),
+                    ),
+                    _buildNoteAddOption(
+                      icon: Icons.camera_alt_rounded,
+                      label: 'Foto',
+                      color: Colors.deepOrangeAccent,
+                      textColor: overlayTheme.colorScheme.onSurface,
+                      onTap: () => Navigator.pop(ctx, 'image'),
+                    ),
+                    _buildNoteAddOption(
+                      icon: Icons.location_on_rounded,
+                      label: 'Konum',
+                      color: Colors.green,
+                      textColor: overlayTheme.colorScheme.onSurface,
+                      onTap: () => Navigator.pop(ctx, 'location'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'audio':
+        _showAudioOptions();
+        break;
+      case 'video':
+        _showVideoOptions();
+        break;
+      case 'document':
+        _pickDocuments();
+        break;
+      case 'image':
+        _showImagePickerOptions();
+        break;
+      case 'location':
+        _pickLocation();
+        break;
+    }
+  }
+
+  Future<void> _chooseNoteColor() async {
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (_) => WordColorPickerDialog(selectedColor: _selectedColor),
+    );
+    if (picked != null && mounted) {
+      setState(() => _selectedColor = picked);
+    }
+  }
+
+  /// Alt çubuktaki sandviç menü: biçimlendirme ve görünüm araçlarını
+  /// gruplu bir panelde toplar.
+  Future<void> _showNoteToolsMenu() async {
+    final menuTheme = _overlayTheme(context);
+    Widget sectionTitle(String title) => Padding(
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+          color: menuTheme.colorScheme.primary,
+        ),
+      ),
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => Theme(
+        data: menuTheme,
+        child: SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 6),
+                  decoration: BoxDecoration(
+                    color: menuTheme.colorScheme.onSurfaceVariant.withValues(
+                      alpha: 0.35,
+                    ),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              sectionTitle('Yazı'),
+              ListTile(
+                leading: const Icon(Icons.text_format_rounded),
+                title: const Text('Sayfa yazı tipi'),
+                subtitle: const Text('Tüm metinlerin yazı tipi'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pickVideoFromGallery();
+                  _choosePageFont();
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.folder_open, color: Colors.orange),
-                title: const Text('Dosyadan Video Ekle (MP4, MOV...)'),
+                leading: const Icon(Icons.title_rounded),
+                title: const Text('Bölüm başlığı stili'),
+                subtitle: const Text('Renk ve boyut'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _pickVideoFromFiles();
+                  _chooseTextSectionsHeaderStyle();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.format_color_text_rounded),
+                title: const Text('Metin rengi'),
+                subtitle: const Text('Sayfadaki tüm metinler'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _choosePageTextColor();
+                },
+              ),
+              sectionTitle('Renk ve görünüm'),
+              ListTile(
+                leading: const Icon(Icons.palette_outlined),
+                title: const Text('Sayfa rengi'),
+                trailing: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: Color(_selectedColor),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: menuTheme.colorScheme.outlineVariant,
+                    ),
+                  ),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _chooseNoteColor();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('Alt çubuk görünümü'),
+                subtitle: const Text('Saydamlık, gölge ve renk'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showNoteBottomBarSettings();
+                },
+              ),
+              sectionTitle('Sayfa'),
+              if (widget.note != null)
+                ListTile(
+                  leading: const Icon(Icons.history_rounded),
+                  title: const Text('Değişiklik geçmişi'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showChangeLog();
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.arrow_back_rounded),
+                title: const Text('Geri okunu göster'),
+                trailing: Icon(
+                  _showBackButton
+                      ? Icons.check_circle_rounded
+                      : Icons.circle_outlined,
+                  color: _showBackButton
+                      ? menuTheme.colorScheme.primary
+                      : menuTheme.colorScheme.onSurfaceVariant,
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _toggleBackButtonPreference();
+                },
+              ),
+              if (_imagesFilePaths.isNotEmpty ||
+                  _videos.any(
+                    (video) => video.thumbnailFilePath.isNotEmpty,
+                  ))
+                ListTile(
+                  leading: const Icon(
+                    Icons.photo_size_select_actual_outlined,
+                  ),
+                  title: const Text('Not kapağını seç'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _chooseCoverThumbnail();
+                  },
+                ),
+              // Tüm arka plan eylemleri tek girişte toplanır.
+              ListTile(
+                leading: const Icon(Icons.wallpaper_outlined),
+                title: const Text('Arka plan'),
+                subtitle: Text(
+                  _backgroundImagePath == null
+                      ? 'Resim seç, opaklık ve hizalama'
+                      : 'Resmi değiştir, opaklık ve hizalama',
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showBackgroundMenu();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_size_select_actual_outlined),
+                title: const Text('Fotoğraf boyutu'),
+                subtitle: Text('$_photoWidth × $_photoHeight px'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _choosePhotoSize();
                 },
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNoteAddOption({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required Color textColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.all(8.0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, color: color, size: 28),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: textColor,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -2181,6 +2871,74 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       _noteBackgroundAlignment = result.$3;
       _hasCustomNoteBackgroundAppearance = true;
     });
+  }
+
+  /// Arka planla ilgili tüm eylemler tek bir yol üzerinden yönetilir:
+  /// resim seç/değiştir, resmi kaldır ve görünüm (opaklık/yerleşim).
+  Future<void> _showBackgroundMenu() async {
+    final menuTheme = _overlayTheme(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Theme(
+        data: menuTheme,
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 38,
+                height: 4,
+                margin: const EdgeInsets.only(top: 10, bottom: 6),
+                decoration: BoxDecoration(
+                  color: menuTheme.colorScheme.onSurfaceVariant.withValues(
+                    alpha: 0.35,
+                  ),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.wallpaper_outlined),
+                title: Text(
+                  _backgroundImagePath == null
+                      ? 'Arka plan resmi seç'
+                      : 'Arka plan resmini değiştir',
+                ),
+                subtitle: const Text('Ekli medyadan veya telefondan'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _chooseBackgroundImage();
+                },
+              ),
+              if (_backgroundImagePath != null)
+                ListTile(
+                  leading: const Icon(Icons.hide_image_outlined),
+                  title: const Text('Arka plan resmini kaldır'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    setState(() {
+                      _backgroundImagePath = null;
+                      _hideAppBackground = true;
+                    });
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('Arka plan görünümü'),
+                subtitle: const Text('Opaklık, yerleşim ve hizalama'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showNoteBackgroundAppearance();
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _chooseBackgroundImage() async {
@@ -2312,6 +3070,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     required void Function(Note targetNote) onAddToTarget,
     required void Function(Note currentNote) onRemoveFromCurrentNote,
     required VoidCallback onRemoveFromCurrent,
+    // Konum gibi dosya yolu olmayan öğelerde içerik tekrar kontrolünü atla.
+    bool checkDuplicatePaths = true,
   }) async {
     final result = await showDialog<MediaTransferResult>(
       context: context,
@@ -2333,31 +3093,40 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       return false;
     }
 
-    try {
-      for (final targetNote in targetNotes) {
-        final hasDuplicate = await mediaImportService.hasDuplicateContentInNote(
-          targetNote: targetNote,
-          incomingPaths: mediaItems.map(_pathForSelectedMedia),
-        );
-        if (hasDuplicate) {
-          if (mounted) {
-            _showError(
-              'Seçilen hedeflerden birinde aynı içerik var. Hiçbirine aktarılmadı.',
-            );
+    // Yalnızca dosya yolu olan türler içerik tekrar kontrolüne girer;
+    // konum ve metin bölümlerinin dosya yolu yoktur.
+    final incomingPaths = mediaItems
+        .where((item) => item.type.isFileBacked)
+        .map(_pathForSelectedMedia)
+        .toList();
+    if (checkDuplicatePaths && incomingPaths.isNotEmpty) {
+      try {
+        for (final targetNote in targetNotes) {
+          final hasDuplicate = await mediaImportService
+              .hasDuplicateContentInNote(
+                targetNote: targetNote,
+                incomingPaths: incomingPaths,
+              );
+          if (hasDuplicate) {
+            if (mounted) {
+              _showError(
+                'Seçilen hedeflerden birinde aynı içerik var. Hiçbirine aktarılmadı.',
+              );
+            }
+            return false;
           }
-          return false;
         }
+      } on FileSystemException catch (error) {
+        if (mounted) {
+          _showError('Dosya karşılaştırılamadı; aktarım yapılmadı: $error');
+        }
+        return false;
+      } on StateError catch (error) {
+        if (mounted) {
+          _showError('Dosya karşılaştırılamadı; aktarım yapılmadı: $error');
+        }
+        return false;
       }
-    } on FileSystemException catch (error) {
-      if (mounted) {
-        _showError('Dosya karşılaştırılamadı; aktarım yapılmadı: $error');
-      }
-      return false;
-    } on StateError catch (error) {
-      if (mounted) {
-        _showError('Dosya karşılaştırılamadı; aktarım yapılmadı: $error');
-      }
-      return false;
     }
 
     final timestamp = DateTime.now();
@@ -2440,12 +3209,28 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         return _documents.firstWhere((item) => item.id == media.id).filePath;
       case _SelectableMediaType.video:
         return _videos.firstWhere((item) => item.id == media.id).filePath;
+      case _SelectableMediaType.location:
+      case _SelectableMediaType.textBlock:
+        // Dosya yolu yok; içerik tekrar kontrolünde kullanılmaz.
+        return '';
     }
   }
 
   Future<void> _transferSelectedMedia() async {
     final selectedMedia = Set<_SelectedMedia>.from(_selectedMedia);
     if (selectedMedia.isEmpty) return;
+
+    // Konumlar indeksle seçildiği için işlem başında nesnelere çeviriyoruz.
+    final selectedLocations = <LocationItem>[
+      for (final item in selectedMedia)
+        if (item.type == _SelectableMediaType.location)
+          if (_resolveLocationSelection(item.id) != null)
+            _resolveLocationSelection(item.id)!,
+    ];
+    final selectedTextBlockIds = <String>{
+      for (final item in selectedMedia)
+        if (item.type == _SelectableMediaType.textBlock) item.id,
+    };
 
     final count = selectedMedia.length;
     final transferred = await _transferMedia(
@@ -2480,6 +3265,35 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
               if (!target.videos.any((video) => video.id == item.id)) {
                 target.videos.add(item.copyWith());
               }
+            case _SelectableMediaType.location:
+              final loc = _resolveLocationSelection(selected.id);
+              if (loc != null &&
+                  !target.locations.any((item) => _sameLocation(item, loc))) {
+                target.locations.add(loc.copyWith());
+              }
+            case _SelectableMediaType.textBlock:
+              final index = _textBlocks.indexWhere(
+                (block) => block.id == selected.id,
+              );
+              if (index == -1) continue;
+              final block = _textBlocks[index];
+              final title =
+                  _blockTitleControllers[block.id]?.text.trim() ??
+                  block.title.trim();
+              final content =
+                  _blockContentControllers[block.id]?.text.trim() ??
+                  block.content.trim();
+              if (title.isEmpty && content.isEmpty) continue;
+              target.ensureLegacyTextBlock();
+              target.textBlocks.add(
+                block.copyWith(
+                  id:
+                      '${target.id}-${DateTime.now().microsecondsSinceEpoch}-${block.id}',
+                  title: title,
+                  content: content,
+                ),
+              );
+              target.content = combineNoteTextBlocks(target.textBlocks);
           }
         }
       },
@@ -2508,6 +3322,18 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             id: item.id,
           )),
         );
+        if (selectedLocations.isNotEmpty) {
+          current.locations.removeWhere(
+            (item) => selectedLocations.any((loc) => _sameLocation(loc, item)),
+          );
+        }
+        if (selectedTextBlockIds.isNotEmpty) {
+          current.ensureLegacyTextBlock();
+          current.textBlocks.removeWhere(
+            (block) => selectedTextBlockIds.contains(block.id),
+          );
+          current.content = combineNoteTextBlocks(current.textBlocks);
+        }
       },
       onRemoveFromCurrent: () {
         _imagesFilePaths.removeWhere(
@@ -2534,12 +3360,184 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             id: item.id,
           )),
         );
+        if (selectedLocations.isNotEmpty) {
+          _locations.removeWhere(
+            (item) => selectedLocations.any((loc) => _sameLocation(loc, item)),
+          );
+          // Taşıma kalıcı nota da yazıldı; değişiklik günlüğünde ikinci
+          // kez "konumlar güncellendi" görünmemesi için referansı eşitle.
+          _originalLocations = List<LocationItem>.from(_locations);
+        }
+        if (selectedTextBlockIds.isNotEmpty) {
+          _previewBlockIds.removeAll(selectedTextBlockIds);
+          for (final id in selectedTextBlockIds) {
+            _blockTitleControllers.remove(id)?.dispose();
+            _blockContentControllers.remove(id)?.dispose();
+            _blockContentFocusNodes.remove(id)?.dispose();
+          }
+          _textBlocks.removeWhere(
+            (block) => selectedTextBlockIds.contains(block.id),
+          );
+          _originalTextBlocksSnapshot = _textBlocksSnapshot(
+            _currentTextBlocks,
+          );
+        }
       },
     );
 
     if (transferred && mounted) {
       setState(_selectedMedia.clear);
     }
+  }
+
+  /// Seçili medyayı bu nottan siler. Onay ister ve SnackBar ile
+  /// "Geri Al" imkânı sunar; böylece yanlış silme telafi edilebilir.
+  Future<void> _deleteSelectedMedia() async {
+    final selected = Set<_SelectedMedia>.from(_selectedMedia);
+    if (selected.isEmpty) return;
+
+    final count = selected.length;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Seçilenleri sil'),
+        content: Text(
+          '$count öğe bu nottan silinecek.\n'
+          'Not kaydedilene kadar "Geri Al" ile kurtarabilirsin.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sil'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+
+    // Geri alma için tam listelerin kopyası.
+    final beforeImages = List<String>.from(_imagesFilePaths);
+    final beforeAudios = List<AudioItem>.from(_audios);
+    final beforeDocuments = List<DocumentItem>.from(_documents);
+    final beforeVideos = List<VideoItem>.from(_videos);
+    final beforeLocations = List<LocationItem>.from(_locations);
+    final beforeBlocks = _currentTextBlocks;
+    final beforePreviewIds = Set<String>.from(_previewBlockIds);
+    final beforeCover = _coverThumbnailPath;
+
+    final locationIndices = <int>{
+      for (final item in selected)
+        if (item.type == _SelectableMediaType.location)
+          if (_locationIndexFromSelectionId(item.id) != null)
+            _locationIndexFromSelectionId(item.id)!,
+    };
+    final textBlockIds = <String>{
+      for (final item in selected)
+        if (item.type == _SelectableMediaType.textBlock) item.id,
+    };
+
+    setState(() {
+      _imagesFilePaths.removeWhere(
+        (path) =>
+            selected.contains((type: _SelectableMediaType.image, id: path)),
+      );
+      _audios.removeWhere(
+        (item) =>
+            selected.contains((type: _SelectableMediaType.audio, id: item.id)),
+      );
+      _documents.removeWhere(
+        (item) => selected.contains((
+          type: _SelectableMediaType.document,
+          id: item.id,
+        )),
+      );
+      _videos.removeWhere(
+        (item) =>
+            selected.contains((type: _SelectableMediaType.video, id: item.id)),
+      );
+      if (locationIndices.isNotEmpty) {
+        final kept = <LocationItem>[];
+        for (var i = 0; i < _locations.length; i++) {
+          if (!locationIndices.contains(i)) kept.add(_locations[i]);
+        }
+        _locations
+          ..clear()
+          ..addAll(kept);
+      }
+      if (textBlockIds.isNotEmpty) {
+        _previewBlockIds.removeAll(textBlockIds);
+        for (final id in textBlockIds) {
+          _blockTitleControllers.remove(id)?.dispose();
+          _blockContentControllers.remove(id)?.dispose();
+          _blockContentFocusNodes.remove(id)?.dispose();
+        }
+        _textBlocks.removeWhere((block) => textBlockIds.contains(block.id));
+      }
+      // Kapak silinen bir görsele bağlıysa referansı temizle.
+      if (_coverThumbnailPath != null &&
+          !_imagesFilePaths.contains(_coverThumbnailPath) &&
+          !_videos.any(
+            (video) => video.thumbnailFilePath == _coverThumbnailPath,
+          )) {
+        _coverThumbnailPath = null;
+      }
+      _selectedMedia.clear();
+    });
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('$count öğe silindi.'),
+          action: SnackBarAction(
+            label: 'Geri Al',
+            onPressed: () {
+              if (!mounted) return;
+              setState(() {
+                _imagesFilePaths
+                  ..clear()
+                  ..addAll(beforeImages);
+                _audios
+                  ..clear()
+                  ..addAll(beforeAudios);
+                _documents
+                  ..clear()
+                  ..addAll(beforeDocuments);
+                _videos
+                  ..clear()
+                  ..addAll(beforeVideos);
+                _locations
+                  ..clear()
+                  ..addAll(beforeLocations);
+                _textBlocks
+                  ..clear()
+                  ..addAll(beforeBlocks);
+                for (final block in beforeBlocks) {
+                  _blockTitleControllers[block.id] ??= TextEditingController(
+                    text: block.title,
+                  );
+                  _blockContentControllers[block.id] ??=
+                      TextEditingController(text: block.content);
+                  _blockContentFocusNodes[block.id] ??= FocusNode();
+                }
+                _previewBlockIds
+                  ..clear()
+                  ..addAll(beforePreviewIds);
+                _coverThumbnailPath = beforeCover;
+              });
+            },
+          ),
+        ),
+      );
   }
 
   void _transferImage(int index) {
@@ -2560,6 +3558,35 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   void _removeImage(int index) => _imagesFilePaths.removeAt(index);
+
+  /// Tek bir konumu başka notlara kopyalar veya taşır.
+  void _transferLocation(int index) {
+    if (index < 0 || index >= _locations.length) return;
+    final loc = _locations[index];
+    bool sameLocation(LocationItem item) =>
+        item.latitude == loc.latitude &&
+        item.longitude == loc.longitude &&
+        item.placeName == loc.placeName &&
+        item.address == loc.address;
+
+    _transferMedia(
+      mediaType: 'Konum',
+      mediaName: loc.displayName,
+      mediaItems: <_SelectedMedia>{},
+      checkDuplicatePaths: false,
+      onAddToTarget: (target) {
+        if (!target.locations.any(sameLocation)) {
+          target.locations.add(loc.copyWith());
+        }
+      },
+      onRemoveFromCurrentNote: (current) {
+        current.locations.removeWhere(sameLocation);
+      },
+      onRemoveFromCurrent: () {
+        setState(() => _locations.removeWhere(sameLocation));
+      },
+    );
+  }
 
   // ──────────────────────────────────────────────────────────────────────────
   // FOTOĞRAF TAM EKRAN
@@ -2700,14 +3727,377 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   // ──────────────────────────────────────────────────────────────────────────
   // KONUM
   // ──────────────────────────────────────────────────────────────────────────
-  Future<void> _pickLocation() async {
+  Future<void> _pickLocation({int? index}) async {
     final result = await showDialog<LocationItem>(
       context: context,
-      builder: (_) => LocationPickerDialog(initialLocation: _location),
+      builder: (_) => LocationPickerDialog(
+        initialLocation: index == null ? null : _locations[index],
+      ),
     );
-    if (result != null) {
-      setState(() => _location = result);
+    if (result == null) return;
+    setState(() {
+      if (index == null) {
+        _locations.add(result);
+      } else {
+        _locations[index] = result;
+      }
+    });
+  }
+
+  Future<void> _openLocationInMaps(LocationItem location) async {
+    final opened = await LocationService.openInGoogleMaps(location);
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Google Maps açılamadı.')),
+      );
     }
+  }
+
+  /// Konumu paylaşır: WhatsApp, Telegram vb. uygulamalara Google Maps
+  /// bağlantısı gönderir. Alıcı bağlantıya dokununca harita açılır.
+  /// Dosya yolundan paylaşılabilir [XFile] üretir. Web'de dosyalar
+  /// IndexedDB'de tutulduğu için baytlar okunur; diğer platformlarda
+  /// doğrudan yol kullanılır.
+  Future<XFile> _xFileForPath(String path, {String? preferredName}) async {
+    final name = _fileNameForPath(path, preferredName: preferredName);
+    final mimeType = _mimeTypeForPath(path);
+    if (kIsWeb) {
+      final bytes = await NoteFileStorage.readBytes(path);
+      return XFile.fromData(bytes, name: name, mimeType: mimeType);
+    }
+    return XFile(path, name: name, mimeType: mimeType);
+  }
+
+  String _fileNameForPath(String path, {String? preferredName}) {
+    final normalized = path.replaceAll('\\', '/');
+    final storedName = normalized.split('/').last.trim();
+    final fallback =
+        storedName.isEmpty || storedName.contains(':') ? 'dosya' : storedName;
+    final preferred = preferredName?.trim();
+    if (preferred == null || preferred.isEmpty) return fallback;
+    final dot = fallback.lastIndexOf('.');
+    final extension = dot == -1 ? '' : fallback.substring(dot + 1);
+    if (extension.isEmpty ||
+        preferred.toLowerCase().endsWith('.$extension'.toLowerCase())) {
+      return preferred;
+    }
+    return '$preferred.$extension';
+  }
+
+  String _mimeTypeForPath(String path) {
+    final normalized = path.replaceAll('\\', '/').toLowerCase();
+    final ext = normalized.contains('.') ? normalized.split('.').last : '';
+    const types = <String, String>{
+      'jpg': 'image/jpeg',
+      'jpeg': 'image/jpeg',
+      'png': 'image/png',
+      'gif': 'image/gif',
+      'webp': 'image/webp',
+      'bmp': 'image/bmp',
+      'heic': 'image/heic',
+      'mp3': 'audio/mpeg',
+      'wav': 'audio/wav',
+      'm4a': 'audio/mp4',
+      'aac': 'audio/aac',
+      'ogg': 'audio/ogg',
+      'opus': 'audio/opus',
+      'flac': 'audio/flac',
+      'mp4': 'video/mp4',
+      'm4v': 'video/x-m4v',
+      'mov': 'video/quicktime',
+      'mkv': 'video/x-matroska',
+      'webm': 'video/webm',
+      'avi': 'video/x-msvideo',
+      'pdf': 'application/pdf',
+      'doc': 'application/msword',
+      'docx':
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'xls': 'application/vnd.ms-excel',
+      'xlsx':
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'ppt': 'application/vnd.ms-powerpoint',
+      'pptx':
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'txt': 'text/plain',
+      'csv': 'text/csv',
+      'rtf': 'application/rtf',
+      'zip': 'application/zip',
+      'json': 'application/json',
+    };
+    return types[ext] ?? 'application/octet-stream';
+  }
+
+  String get _shareSubject {
+    final title = _titleController.text.trim();
+    return title.isEmpty ? 'Foto Notlar' : title;
+  }
+
+  String _textBlockShareText(NoteTextBlock block) {
+    final title =
+        (_blockTitleControllers[block.id]?.text ?? block.title).trim();
+    final content =
+        (_blockContentControllers[block.id]?.text ?? block.content).trim();
+    return [
+      if (title.isNotEmpty) title,
+      if (content.isNotEmpty) content,
+    ].join('\n\n');
+  }
+
+  String _locationShareText(LocationItem loc) {
+    return <String>[
+      if (loc.placeName?.trim().isNotEmpty == true) loc.placeName!.trim(),
+      if (loc.address?.trim().isNotEmpty == true) loc.address!.trim(),
+      loc.googleMapsUri.toString(),
+    ].join('\n');
+  }
+
+  Rect? get _sharePositionOrigin {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
+  /// Fotoğraf, ses, belge, video gibi dosyaları ve/veya düz metni
+  /// (konum bağlantısı, not metni) sistem paylaşım menüsüne verir.
+  Future<void> _shareFiles(
+    List<String> paths, {
+    String? text,
+    String? subject,
+    Map<String, String>? names,
+  }) async {
+    final trimmedText = text?.trim();
+    if (paths.isEmpty && (trimmedText == null || trimmedText.isEmpty)) return;
+
+    try {
+      final files = <XFile>[];
+      for (final path in paths) {
+        try {
+          files.add(
+            await _xFileForPath(path, preferredName: names?[path]),
+          );
+        } catch (_) {
+          // Eksik/okunamayan dosyayı atla; kalanlar paylaşılsın.
+        }
+      }
+      await SharePlus.instance.share(
+        ShareParams(
+          files: files.isEmpty ? null : files,
+          text: trimmedText,
+          subject: subject ?? _shareSubject,
+          sharePositionOrigin: _sharePositionOrigin,
+        ),
+      );
+    } catch (_) {
+      // Paylaşım sayfası açılamazsa (ör. masaüstü tarayıcı) metni veya
+      // dosya adlarını panoya kopyalayıp kullanıcıya haber verelim.
+      final fallback = trimmedText != null && trimmedText.isNotEmpty
+          ? trimmedText
+          : paths
+                .map(
+                  (path) => _fileNameForPath(
+                    path,
+                    preferredName: names?[path],
+                  ),
+                )
+                .join('\n');
+      await Clipboard.setData(ClipboardData(text: fallback));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              paths.isEmpty
+                  ? 'Paylaşım açılamadı; metin panoya kopyalandı.'
+                  : 'Paylaşım açılamadı; dosya adları panoya kopyalandı.',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _shareLocation(LocationItem loc) async {
+    await _shareFiles(
+      const [],
+      text: _locationShareText(loc),
+      subject: 'Konum',
+    );
+  }
+
+  /// Seçim modundaki tüm öğeleri tek paylaşımda gönderir.
+  Future<void> _shareSelectedMedia() async {
+    final selected = Set<_SelectedMedia>.from(_selectedMedia);
+    if (selected.isEmpty) return;
+
+    final paths = <String>[];
+    final names = <String, String>{};
+    final textParts = <String>[];
+
+    for (final item in selected) {
+      switch (item.type) {
+        case _SelectableMediaType.image:
+          paths.add(item.id);
+        case _SelectableMediaType.audio:
+          final index = _audios.indexWhere((audio) => audio.id == item.id);
+          if (index != -1) {
+            final audio = _audios[index];
+            paths.add(audio.filePath);
+            names[audio.filePath] = audio.name;
+          }
+        case _SelectableMediaType.document:
+          final index = _documents.indexWhere((doc) => doc.id == item.id);
+          if (index != -1) {
+            final doc = _documents[index];
+            paths.add(doc.filePath);
+            names[doc.filePath] = doc.name;
+          }
+        case _SelectableMediaType.video:
+          final index = _videos.indexWhere((video) => video.id == item.id);
+          if (index != -1) {
+            final video = _videos[index];
+            paths.add(video.filePath);
+            names[video.filePath] = video.name;
+          }
+        case _SelectableMediaType.location:
+          final loc = _resolveLocationSelection(item.id);
+          if (loc != null) textParts.add(_locationShareText(loc));
+        case _SelectableMediaType.textBlock:
+          final index = _textBlocks.indexWhere((b) => b.id == item.id);
+          if (index != -1) {
+            final part = _textBlockShareText(_textBlocks[index]);
+            if (part.isNotEmpty) textParts.add(part);
+          }
+      }
+    }
+
+    if (paths.isEmpty && textParts.isEmpty) {
+      _showError('Paylaşılacak içerik bulunamadı.');
+      return;
+    }
+
+    await _shareFiles(
+      paths,
+      text: textParts.isEmpty ? null : textParts.join('\n\n'),
+      names: names,
+    );
+  }
+
+  void _showLocationDetails(LocationItem loc) {
+    final dialogTheme = _overlayTheme(context);
+    String formatValue(double? value, String suffix) =>
+        value == null ? '—' : '${value.toStringAsFixed(1)}$suffix';
+    Widget detailRow(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                color: dialogTheme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Theme(
+        data: dialogTheme,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.location_on_rounded, color: Colors.green),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Konum ayrıntıları',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                          color: dialogTheme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  loc.displayName,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Divider(height: 20),
+                detailRow('Enlem', loc.latitude.toStringAsFixed(7)),
+                detailRow('Boylam', loc.longitude.toStringAsFixed(7)),
+                detailRow('Doğruluk', formatValue(loc.accuracy, ' m')),
+                detailRow('İrtifa', formatValue(loc.altitude, ' m')),
+                detailRow(
+                  'Yön',
+                  loc.heading == null
+                      ? '—'
+                      : '${loc.heading!.toStringAsFixed(0)}°',
+                ),
+                detailRow(
+                  'Hız',
+                  loc.speed == null
+                      ? '—'
+                      : '${(loc.speed! * 3.6).toStringAsFixed(1)} km/s',
+                ),
+                detailRow(
+                  'Alınma zamanı',
+                  loc.capturedAt == null
+                      ? '—'
+                      : DateFormat(
+                          'd MMMM yyyy, HH:mm:ss',
+                          'tr_TR',
+                        ).format(loc.capturedAt!),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _openLocationInMaps(loc);
+                    },
+                    icon: const Icon(Icons.map_outlined, size: 18),
+                    label: const Text('Google Maps\'te Aç'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.green,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   // ──────────────────────────────────────────────────────────────────────────
@@ -2859,7 +4249,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       isPinned: _isPinned,
       isArchived: widget.note?.isArchived ?? false,
       orderIndex: widget.note?.orderIndex ?? 0,
-      location: _location,
+      locations: List<LocationItem>.from(_locations),
       changeLogs: changed ? _buildChangeLogs() : _changeLogs,
       reminderDateTime: _reminderDateTime,
       aiVisualSummary: _aiVisualSummary,
@@ -3239,7 +4629,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                       )
                     : null,
                 title: _isSelectingMedia
-                    ? Text('${_selectedMedia.length} öğe seçildi')
+                    ? Text(
+                        '${_selectedMedia.length} öğe seçildi',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
                     : TextField(
                         controller: _titleController,
                         maxLines: 1,
@@ -3267,10 +4661,48 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                       ),
                 actions: _isSelectingMedia
                     ? [
+                        Theme(
+                          data: baseTheme,
+                          child: PopupMenuButton<String>(
+                            icon: const Icon(Icons.checklist_rounded),
+                            tooltip: 'Tümünü seç veya seçimi ters çevir',
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            onSelected: (value) {
+                              if (value == 'all') _selectAllMedia();
+                              if (value == 'invert') _invertMediaSelection();
+                            },
+                            itemBuilder: (ctx) => const [
+                              PopupMenuItem(
+                                value: 'all',
+                                child: Text('Tümünü seç'),
+                              ),
+                              PopupMenuItem(
+                                value: 'invert',
+                                child: Text('Seçimi ters çevir'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.share_outlined),
+                          tooltip: 'Seçilenleri paylaş',
+                          onPressed: _shareSelectedMedia,
+                        ),
                         IconButton(
                           icon: const Icon(Icons.drive_file_move_outlined),
                           tooltip: 'Seçilenleri başka nota kopyala veya taşı',
                           onPressed: _transferSelectedMedia,
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            color: Colors.redAccent,
+                          ),
+                          tooltip: 'Seçilenleri sil',
+                          onPressed: _deleteSelectedMedia,
                         ),
                         const SizedBox(width: 8),
                       ]
@@ -3302,174 +4734,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                               ? 'Alarm: ${DateFormat('d MMM HH:mm', 'tr_TR').format(_reminderDateTime!)}'
                               : 'Alarm / Hatırlatıcı Kur',
                           onPressed: _pickAlarm,
-                        ),
-                        PopupMenuButton<String>(
-                          tooltip: 'Diğer işlemler',
-                          icon: const Icon(Icons.more_vert_rounded),
-                          onSelected: (action) {
-                            switch (action) {
-                              case 'location':
-                                _pickLocation();
-                                break;
-                              case 'history':
-                                _showChangeLog();
-                                break;
-                              case 'video':
-                                _showVideoOptions();
-                                break;
-                              case 'document':
-                                _pickDocuments();
-                                break;
-                              case 'audio':
-                                _showAudioOptions();
-                                break;
-                              case 'image':
-                                _showImagePickerOptions();
-                                break;
-                              case 'toggleBackButton':
-                                _toggleBackButtonPreference();
-                                break;
-                              case 'cover':
-                                _chooseCoverThumbnail();
-                                break;
-                              case 'backgroundImage':
-                                _chooseBackgroundImage();
-                                break;
-                              case 'backgroundAppearance':
-                                _showNoteBackgroundAppearance();
-                                break;
-                              case 'photoSize':
-                                _choosePhotoSize();
-                                break;
-                            }
-                          },
-                          itemBuilder: (context) => [
-                            PopupMenuItem(
-                              value: 'location',
-                              child: ListTile(
-                                leading: Icon(
-                                  _location != null
-                                      ? Icons.location_on_rounded
-                                      : Icons.location_off_outlined,
-                                ),
-                                title: Text(
-                                  _location != null
-                                      ? 'Konumu düzenle / kaldır'
-                                      : 'Konum ekle',
-                                ),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            if (widget.note != null)
-                              const PopupMenuItem(
-                                value: 'history',
-                                child: ListTile(
-                                  leading: Icon(Icons.history_rounded),
-                                  title: Text('Değişiklik geçmişi'),
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            PopupMenuItem(
-                              value: 'toggleBackButton',
-                              child: ListTile(
-                                leading: const Icon(Icons.arrow_back_rounded),
-                                title: const Text('Geri okunu göster'),
-                                trailing: Icon(
-                                  _showBackButton
-                                      ? Icons.check_box_rounded
-                                      : Icons.check_box_outline_blank_rounded,
-                                ),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            if (_imagesFilePaths.isNotEmpty ||
-                                _videos.any(
-                                  (video) => video.thumbnailFilePath.isNotEmpty,
-                                ))
-                              const PopupMenuItem(
-                                value: 'cover',
-                                child: ListTile(
-                                  leading: Icon(
-                                    Icons.photo_size_select_actual_outlined,
-                                  ),
-                                  title: Text('Not kapağını seç'),
-                                  contentPadding: EdgeInsets.zero,
-                                ),
-                              ),
-                            PopupMenuItem(
-                              value: 'backgroundImage',
-                              child: ListTile(
-                                leading: const Icon(Icons.wallpaper_outlined),
-                                title: Text(
-                                  _backgroundImagePath == null
-                                      ? 'Arka plan resmi seç'
-                                      : 'Arka plan resmini değiştir',
-                                ),
-                                subtitle: const Text(
-                                  'Ekli medyadan veya telefondan',
-                                ),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'backgroundAppearance',
-                              child: ListTile(
-                                leading: const Icon(Icons.tune_rounded),
-                                title: const Text('Arka plan görünümü'),
-                                subtitle: const Text(
-                                  'Opaklık, yerleşim ve hizalama',
-                                ),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            PopupMenuItem(
-                              value: 'photoSize',
-                              child: ListTile(
-                                leading: const Icon(
-                                  Icons.photo_size_select_actual_outlined,
-                                ),
-                                title: const Text('Fotoğraf boyutu'),
-                                subtitle: Text(
-                                  '$_photoWidth × $_photoHeight px',
-                                ),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              value: 'video',
-                              child: ListTile(
-                                leading: Icon(Icons.videocam_outlined),
-                                title: Text('Video ekle'),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              value: 'document',
-                              child: ListTile(
-                                leading: Icon(Icons.attach_file_rounded),
-                                title: Text('Belge ekle'),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              value: 'audio',
-                              child: ListTile(
-                                leading: Icon(Icons.mic_none_outlined),
-                                title: Text('Ses kaydı ve müzik'),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                            const PopupMenuItem(
-                              value: 'image',
-                              child: ListTile(
-                                leading: Icon(
-                                  Icons.add_photo_alternate_outlined,
-                                ),
-                                title: Text('Fotoğraf ekle'),
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
-                          ],
                         ),
                         IconButton(
                           icon: _isSaving
@@ -3507,7 +4771,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _buildTextBlocksEditor(),
+                              _buildTextBlocksEditor(baseTheme),
 
                               // ── Fotoğraf Şeridi ──
                               if (_imageCount > 0) ...[
@@ -3674,6 +4938,35 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                                     ),
                                                     child: IconButton(
                                                       icon: const Icon(
+                                                        Icons.share_outlined,
+                                                        color: Colors.white,
+                                                        size: 16,
+                                                      ),
+                                                      tooltip:
+                                                          'Fotoğrafı Paylaş',
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                            4,
+                                                          ),
+                                                      constraints:
+                                                          const BoxConstraints(),
+                                                      onPressed: () =>
+                                                          _shareFiles([
+                                                            imagePath,
+                                                          ]),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 4),
+                                                  Container(
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.black
+                                                          .withValues(
+                                                            alpha: 0.6,
+                                                          ),
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                    child: IconButton(
+                                                      icon: const Icon(
                                                         Icons
                                                             .drive_file_move_outlined,
                                                         color: Colors.white,
@@ -3778,6 +5071,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                           ),
                                     );
                                   },
+                                  onShare: (idx) {
+                                    final item = _audios[idx];
+                                    _shareFiles(
+                                      [item.filePath],
+                                      subject: item.name,
+                                      names: {item.filePath: item.name},
+                                    );
+                                  },
                                 ),
                                 const SizedBox(height: 16),
                               ],
@@ -3824,6 +5125,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                           _documents.removeWhere(
                                             (document) => document.id == doc.id,
                                           ),
+                                    );
+                                  },
+                                  onShare: (idx) {
+                                    final doc = _documents[idx];
+                                    _shareFiles(
+                                      [doc.filePath],
+                                      subject: doc.name,
+                                      names: {doc.filePath: doc.name},
                                     );
                                   },
                                 ),
@@ -3879,14 +5188,25 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                           ),
                                     );
                                   },
+                                  onShare: (idx) {
+                                    final vid = _videos[idx];
+                                    _shareFiles(
+                                      [vid.filePath],
+                                      subject: vid.name,
+                                      names: {vid.filePath: vid.name},
+                                    );
+                                  },
                                 ),
                                 const SizedBox(height: 16),
                               ],
 
-                              // ── Konum Kartı ──
-                              if (_location != null) ...[
-                                _buildLocationCard(),
-                                const SizedBox(height: 16),
+                              // ── Konum Kartları ──
+                              if (_locations.isNotEmpty) ...[
+                                for (var i = 0; i < _locations.length; i++) ...[
+                                  _buildLocationCard(_locations[i], i),
+                                  const SizedBox(height: 8),
+                                ],
+                                const SizedBox(height: 8),
                               ],
 
                               // ── Alarm / Hatırlatıcı Kartı ──
@@ -3940,19 +5260,19 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                       ),
                     ),
 
-                    // ── Alt Araç Çubuğu: Font + Renk ──
+                    // ── Alt Araç Çubuğu: Sandviç menü + hızlı renk + ekle ──
                     Container(
-                      margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                      margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
+                        horizontal: 8,
+                        vertical: 4,
                       ),
                       decoration: BoxDecoration(
                         color: Color(
                           _bottomToolbarColorValue ??
                               Theme.of(context).cardColor.toARGB32(),
                         ).withValues(alpha: _bottomToolbarOpacity),
-                        borderRadius: BorderRadius.circular(18),
+                        borderRadius: BorderRadius.circular(30),
                         boxShadow: [
                           if (_bottomToolbarShadow > 0)
                             BoxShadow(
@@ -3967,122 +5287,45 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                       child: Row(
                         children: [
                           IconButton(
-                            tooltip: 'Sayfadaki tüm yazı tiplerini değiştir',
+                            tooltip: 'Biçimlendirme ve görünüm',
                             onPressed: _isLoadingPageFont
                                 ? null
-                                : _choosePageFont,
+                                : _showNoteToolsMenu,
                             icon: _isLoadingPageFont
                                 ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
+                                    width: 20,
+                                    height: 20,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : Text(
-                                    'Aa',
-                                    style: noteStyleForFont(
-                                      _selectedFont,
-                                      base: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurface,
-                                      ),
-                                    ),
+                                : Icon(
+                                    Icons.menu_rounded,
+                                    color: colorScheme.onSurface,
                                   ),
                           ),
-                          IconButton(
-                            tooltip: 'Metin bölümleri rengi ve boyutu',
-                            onPressed: _chooseTextSectionsHeaderStyle,
-                            icon: Icon(
-                              Icons.text_fields_rounded,
-                              color: _textSectionsHeaderColorValue == null
-                                  ? Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant
-                                  : Color(_textSectionsHeaderColorValue!),
-                            ),
-                          ),
-                          IconButton(
-                            tooltip:
-                                'Sayfadaki tüm metinlerin rengini değiştir',
-                            onPressed: _choosePageTextColor,
-                            icon: Icon(
-                              Icons.format_color_text_rounded,
-                              color: _selectedPageTextColor == null
-                                  ? Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant
-                                  : Color(_selectedPageTextColor!),
-                            ),
-                          ),
-                          // Renk paleti butonu (Word-style)
-                          InkWell(
-                            onTap: () async {
-                              final picked = await showDialog<int>(
-                                context: context,
-                                builder: (_) => WordColorPickerDialog(
-                                  selectedColor: _selectedColor,
+                          const Spacer(),
+                          // Sağda + : medya / konum hızlı ekleme
+                          Tooltip(
+                            message:
+                                'Ses, video, belge, fotoğraf veya konum ekle',
+                            child: InkWell(
+                              onTap: _showNoteQuickAddMenu,
+                              borderRadius: BorderRadius.circular(50),
+                              child: Container(
+                                width: 42,
+                                height: 42,
+                                decoration: BoxDecoration(
+                                  color: colorScheme.primary,
+                                  shape: BoxShape.circle,
                                 ),
-                              );
-                              if (picked != null) {
-                                setState(() => _selectedColor = picked);
-                              }
-                            },
-                            borderRadius: BorderRadius.circular(10),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                border: Border.all(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .outlineVariant,
+                                child: Icon(
+                                  Icons.add_rounded,
+                                  color: colorScheme.onPrimary,
+                                  size: 24,
                                 ),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.palette_outlined,
-                                    size: 18,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    width: 20,
-                                    height: 20,
-                                    decoration: BoxDecoration(
-                                      color: Color(_selectedColor),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .outlineVariant,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Icon(
-                                    Icons.arrow_drop_down,
-                                    size: 16,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                  ),
-                                ],
                               ),
                             ),
-                          ),
-                          IconButton(
-                            tooltip: 'Bu notun alt çubuğunu düzenle',
-                            onPressed: _showNoteBottomBarSettings,
-                            icon: const Icon(Icons.tune_rounded),
                           ),
                         ],
                       ),
@@ -4098,70 +5341,197 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   // ── Konum Kartı Widget ──
-  Widget _buildLocationCard() {
-    final loc = _location!;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.green.withValues(alpha: 0.08),
+  Widget _buildLocationCard(LocationItem loc, int index) {
+    final metaParts = <String>[
+      '${loc.latitude.toStringAsFixed(5)}, ${loc.longitude.toStringAsFixed(5)}',
+      if (loc.accuracy != null) '±${loc.accuracy!.toStringAsFixed(0)} m',
+      if (loc.altitude != null) '${loc.altitude!.toStringAsFixed(0)} m rakım',
+    ];
+    final selectionId = _locationSelectionId(index);
+    final isSelected = _isMediaSelected(
+      _SelectableMediaType.location,
+      selectionId,
+    );
+    final primary = Theme.of(context).colorScheme.primary;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: _isSelectingMedia
+            ? () => _toggleMediaSelection(
+                _SelectableMediaType.location,
+                selectionId,
+              )
+            : () => _openLocationInMaps(loc),
+        // Uzun basma çoklu seçim içindir; ayrıntılar ⋮ menüsünde.
+        onLongPress: _isSelectingMedia
+            ? null
+            : () => _beginMediaSelection(
+                _SelectableMediaType.location,
+                selectionId,
+              ),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.green.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: Colors.green,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Icon(
-              Icons.location_on_rounded,
-              color: Colors.white,
-              size: 22,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? primary.withValues(alpha: 0.12)
+                : Colors.green.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: isSelected
+                  ? primary
+                  : Colors.green.withValues(alpha: 0.3),
+              width: isSelected ? 1.6 : 1,
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  loc.displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: Colors.green,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  '${loc.latitude.toStringAsFixed(5)}, ${loc.longitude.toStringAsFixed(5)}',
-                  style: TextStyle(
-                    fontSize: 11,
+                child: const Icon(
+                  Icons.location_on_rounded,
+                  color: Colors.white,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      loc.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      metaParts.join(' • '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              // Seçim modunda ⋮ yerine seçim göstergesi; değilse menü.
+              if (_isSelectingMedia)
+                _buildMediaSelectionIndicator(isSelected)
+              else
+                Theme(
+                  data: _overlayTheme(context),
+                  child: PopupMenuButton<String>(
+                  icon: Icon(
+                    Icons.more_vert,
+                    size: 20,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'open':
+                        _openLocationInMaps(loc);
+                      case 'details':
+                        _showLocationDetails(loc);
+                      case 'share':
+                        _shareLocation(loc);
+                      case 'edit':
+                        _pickLocation(index: index);
+                      case 'transfer':
+                        _transferLocation(index);
+                      case 'delete':
+                        setState(() => _locations.removeAt(index));
+                    }
+                  },
+                  itemBuilder: (ctx) => const [
+                    PopupMenuItem(
+                      value: 'open',
+                      child: Row(
+                        children: [
+                          Icon(Icons.map_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Aç'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'details',
+                      child: Row(
+                        children: [
+                          Icon(Icons.info_outline_rounded, size: 18),
+                          SizedBox(width: 8),
+                          Text('Ayrıntılar'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'share',
+                      child: Row(
+                        children: [
+                          Icon(Icons.share_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Paylaş'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Row(
+                        children: [
+                          Icon(Icons.edit_location_alt_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Düzenle'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'transfer',
+                      child: Row(
+                        children: [
+                          Icon(Icons.drive_file_move_outlined, size: 18),
+                          SizedBox(width: 8),
+                          Text('Başka Nota Kopyala / Taşı'),
+                        ],
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: Colors.redAccent,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Sil',
+                            style: TextStyle(color: Colors.redAccent),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          IconButton(
-            icon: const Icon(
-              Icons.edit_location_alt_outlined,
-              size: 20,
-              color: Colors.green,
-            ),
-            onPressed: _pickLocation,
-            tooltip: 'Konumu Düzenle',
-          ),
-          IconButton(
-            icon: const Icon(Icons.close, size: 18, color: Colors.redAccent),
-            onPressed: () => setState(() => _location = null),
-            tooltip: 'Konumu Kaldır',
-          ),
-        ],
+        ),
       ),
     );
   }

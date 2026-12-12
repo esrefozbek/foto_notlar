@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../models/note.dart';
+import '../services/location_service.dart';
 
 /// Basit manuel koordinat girişi ile konum seçici.
 /// GPS paketi gerektirmez — koordinatı elle girilebilir veya
@@ -20,12 +21,15 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
   final _placeController = TextEditingController();
   final _addressController = TextEditingController();
   String _error = '';
+  bool _isLocating = false;
+  LocationItem? _gpsLocation;
 
   @override
   void initState() {
     super.initState();
     if (widget.initialLocation != null) {
       final l = widget.initialLocation!;
+      _gpsLocation = l;
       _latController.text = l.latitude.toString();
       _lngController.text = l.longitude.toString();
       _placeController.text = l.placeName ?? '';
@@ -40,6 +44,37 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
     _placeController.dispose();
     _addressController.dispose();
     super.dispose();
+  }
+
+  Future<void> _useCurrentLocation() async {
+    setState(() {
+      _isLocating = true;
+      _error = '';
+    });
+    try {
+      final location = await LocationService.getCurrentLocation();
+      if (!mounted) return;
+      setState(() {
+        _gpsLocation = location;
+        // Yuvarlama yapmadan yaz: kaydederken GPS verilerinin
+        // (doğruluk, irtifa, hız, zaman) korunması buna bağlı.
+        _latController.text = location.latitude.toString();
+        _lngController.text = location.longitude.toString();
+        _isLocating = false;
+      });
+    } on LocationServiceException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLocating = false;
+        _error = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLocating = false;
+        _error = 'Konum alınamadı: $e';
+      });
+    }
   }
 
   void _save() {
@@ -65,11 +100,24 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
       return;
     }
 
+    // GPS ile alınan konum elle değiştirilmediyse doğruluk, irtifa,
+    // hız gibi zengin verileri de koru.
+    final gps = _gpsLocation;
+    final keepGpsData =
+        gps != null &&
+        gps.latitude == lat &&
+        gps.longitude == lng;
+
     Navigator.pop(
       context,
       LocationItem(
         latitude: lat,
         longitude: lng,
+        accuracy: keepGpsData ? gps.accuracy : null,
+        altitude: keepGpsData ? gps.altitude : null,
+        heading: keepGpsData ? gps.heading : null,
+        speed: keepGpsData ? gps.speed : null,
+        capturedAt: keepGpsData ? gps.capturedAt : DateTime.now(),
         placeName: _placeController.text.trim().isEmpty
             ? null
             : _placeController.text.trim(),
@@ -101,7 +149,7 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'Konum koordinatlarını ve opsiyonel yer adını girin.',
+                'Mevcut konumunuzu tek dokunuşla alın veya koordinatları elle girin.',
                 style: TextStyle(
                   fontSize: 13,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -109,29 +157,62 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
               ),
               const SizedBox(height: 16),
 
-              // Hızlı kopyalama notu
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: Colors.green.withValues(alpha: 0.2),
+              // GPS: mevcut konumu al
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _isLocating ? null : _useCurrentLocation,
+                  icon: _isLocating
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.my_location_rounded, size: 20),
+                  label: Text(
+                    _isLocating
+                        ? 'Konum alınıyor…'
+                        : 'Mevcut konumumu kullan',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Colors.green,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.info_outline, size: 16, color: Colors.green),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Google Maps\'ten koordinat kopyalayıp yapıştırabilirsiniz.',
-                        style: TextStyle(fontSize: 11, color: Colors.green),
-                      ),
-                    ),
-                  ],
-                ),
               ),
+              if (widget.initialLocation == null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.green.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: Colors.green.withValues(alpha: 0.2),
+                    ),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.info_outline, size: 16, color: Colors.green),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'İzin istendiğinde "İzin ver" seçin. Konum yalnızca bu not için kaydedilir.',
+                          style: TextStyle(fontSize: 11, color: Colors.green),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
 
               // Enlem
@@ -210,10 +291,10 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
 
               const SizedBox(height: 12),
 
-              // Google Maps'te aç butonu (web link)
+              // Girilen koordinatı Google Maps'te önizle
               OutlinedButton.icon(
                 icon: const Icon(Icons.map_outlined, size: 16),
-                label: const Text('Google Maps\'i Aç (Koordinat Almak İçin)'),
+                label: const Text('Haritada önizle'),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: Colors.green,
                   side: const BorderSide(color: Colors.green),
@@ -224,17 +305,25 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
                   textStyle: const TextStyle(fontSize: 11),
                 ),
                 onPressed: () async {
-                  // URL launcher gerekmez, sadece bilgi kopyala
-                  await Clipboard.setData(
-                    const ClipboardData(text: 'https://maps.google.com'),
+                  final lat = double.tryParse(
+                    _latController.text.trim().replaceAll(',', '.'),
                   );
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text(
-                          'maps.google.com tarayıcınıza kopyalandı',
-                        ),
-                      ),
+                  final lng = double.tryParse(
+                    _lngController.text.trim().replaceAll(',', '.'),
+                  );
+                  if (lat == null || lng == null) {
+                    setState(
+                      () => _error =
+                          'Haritada açmak için enlem ve boylam girin.',
+                    );
+                    return;
+                  }
+                  final opened = await LocationService.openInGoogleMaps(
+                    LocationItem(latitude: lat, longitude: lng),
+                  );
+                  if (!opened && context.mounted) {
+                    setState(
+                      () => _error = 'Harita açılamadı. Bağlantıyı kontrol edin.',
                     );
                   }
                 },

@@ -433,8 +433,8 @@ class AiService {
       detectedKeywords.addAll([
         'konum',
         'harita',
-        if (note.location?.placeName != null)
-          note.location!.placeName!.toLowerCase(),
+        for (final location in note.locations)
+          if (location.placeName != null) location.placeName!.toLowerCase(),
       ]);
     }
 
