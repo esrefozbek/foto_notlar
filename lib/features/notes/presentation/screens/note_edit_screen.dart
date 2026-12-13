@@ -4560,6 +4560,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       aiVisualSummary: _aiVisualSummary,
       aiAudioTranscript: _aiAudioTranscript,
       aiKeywords: _aiKeywords,
+      // Elle kaydetmek, notu indeksleyen sağlayıcı bilgisini silmemeli.
+      aiEngine: widget.note?.aiEngine,
       textBlocks: textBlocks,
     );
 

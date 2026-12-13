@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -109,6 +110,7 @@ class AiApiException implements Exception {
 
 class AiService {
   static const String _apiKeyPrefsKey = 'user_gemini_api_key';
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage();
   static const String _offlineVocabPrefsKey = 'offline_ai_vocabulary_json';
   static const int _maxInlineImageBytes = 4 * 1024 * 1024;
   static const int _maxInlineAudioBytes = 8 * 1024 * 1024;
@@ -362,8 +364,23 @@ class AiService {
       providerId == 'gemini' ? _apiKeyPrefsKey : 'ai_api_key_$providerId';
 
   static Future<String?> getApiKey({String providerId = 'gemini'}) async {
+    final keyName = _keyPrefFor(providerId);
+    final secureValue = await _secureStorage.read(key: keyName);
+    if (secureValue != null && secureValue.isNotEmpty) return secureValue;
+
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_keyPrefFor(providerId));
+    final legacyValue = prefs.getString(keyName);
+    if (legacyValue == null || legacyValue.isEmpty) return legacyValue;
+
+    // Eski kurulumlardaki anahtarları güvenli depoya taşı; başarılı yazımdan
+    // sonra düz metin kopyasını silerek geçişi kayıpsız tamamla.
+    try {
+      await _secureStorage.write(key: keyName, value: legacyValue);
+      await prefs.remove(keyName);
+    } catch (_) {
+      // Güvenli depo geçici olarak kullanılamazsa eski anahtarı koru.
+    }
+    return legacyValue;
   }
 
   static Future<void> setApiKey(
@@ -371,12 +388,16 @@ class AiService {
     String providerId = 'gemini',
   }) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_keyPrefFor(providerId), key.trim());
+    final keyName = _keyPrefFor(providerId);
+    await _secureStorage.write(key: keyName, value: key.trim());
+    await prefs.remove(keyName);
   }
 
   static Future<void> removeApiKey({String providerId = 'gemini'}) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_keyPrefFor(providerId));
+    final keyName = _keyPrefFor(providerId);
+    await _secureStorage.delete(key: keyName);
+    await prefs.remove(keyName);
   }
 
   // ── Özel Prompt ve Kelime Sayısı Yönetimi ──
@@ -870,6 +891,7 @@ class AiService {
           engine: 'gemini',
           modelId: modelId,
           noteTitle: note.title,
+          note: note,
         );
       }
     }
@@ -994,6 +1016,15 @@ class AiService {
       debugPrint('   - $kw');
     }
     debugPrint('---------------------------------\n');
+
+    _logIndexedItem(
+      note: note,
+      noteTitle: noteTitle,
+      engine: engine,
+      modelId: modelId,
+      summary: summary,
+      keywords: keywords.toSet().toList(),
+    );
 
     return AiAnalysisResult(
       visualSummary: summary,
@@ -1293,6 +1324,7 @@ class AiService {
           content: imageCount > 0 ? contentWithImages : textContent,
           apiKey: apiKey,
           noteTitle: note.title,
+          note: note,
         );
         if (modelId != await getModelId(providerId: preset.id)) {
           await setModelId(modelId, providerId: preset.id);
@@ -1314,6 +1346,8 @@ class AiService {
               modelId: modelId,
               content: textContent,
               apiKey: apiKey,
+              noteTitle: note.title,
+              note: note,
             );
             debugPrint('ℹ️ $modelId görsel olmadan çalıştı.');
             return result;
@@ -1344,6 +1378,7 @@ class AiService {
     required String apiKey,
     int maxTokens = 2048,
     String noteTitle = '',
+    Note? note,
   }) async {
     final folderId = preset.requiresFolderId
         ? await getFolderId(providerId: preset.id)
@@ -1416,6 +1451,7 @@ class AiService {
           engine: preset.id,
           modelId: modelId,
           noteTitle: noteTitle,
+          note: note,
         );
       }
     }

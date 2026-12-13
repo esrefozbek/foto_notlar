@@ -28,6 +28,14 @@ saklanır. AI isteği hazırlanırken gereken görsel, ses veya video içeriği
 yalnızca istek için geçici olarak Base64'e çevrilir; uygulama veritabanında
 ve dosya deposunda Base64 tutulmaz.
 
+## Güvenlik
+
+AI sağlayıcı API anahtarları platformun güvenli deposunda saklanır. Eski
+sürümlerde SharedPreferences'ta bulunan anahtarlar, güvenli depoya başarıyla
+yazıldıktan sonra otomatik olarak buraya taşınır. PIN ayarlıysa otomatik kilit
+varsayılan olarak açıktır; Güvenlik & Kilit Ayarları'ndan hemen, 1, 5 veya 15
+dakika gecikmesi seçilebilir.
+
 ## Geliştirme
 
 ```shell

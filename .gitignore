@@ -57,3 +57,9 @@ app.*.map.json
 # Local files
 .metadata
 .vscode/
+
+# Test çıktıları ve yerel kurtarma dosyaları sürüm kontrolüne girmez
+test_result.txt
+test_out.txt
+analyze_out.txt
+kurtarilan_notlar.json

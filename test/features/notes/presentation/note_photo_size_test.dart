@@ -6,6 +6,31 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:foto_notlar/features/notes/domain/entities/note.dart';
 import 'package:foto_notlar/features/notes/presentation/screens/note_edit_screen.dart';
 
+/// Fotoğraf boyutu menüsü, düzenleyicinin alt araç çubuğundaki
+/// "Biçimlendirme ve görünüm" düğmesinden açılan alt sayfada yer alır.
+Future<void> _openPhotoSizeMenu(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Biçimlendirme ve görünüm'));
+  await tester.pumpAndSettle();
+
+  // Alt sayfa açıldı mı? İlk bölüm başlığı görünür olmalı.
+  expect(find.text('Sayfa yazı tipi'), findsOneWidget);
+
+  final photoSizeItem = find.text('Fotoğraf boyutu');
+  // Seçenek listenin altında kaldığı için sayfa kaydırılarak görünür yapılır.
+  final sheet = find.byType(ListView).last;
+  for (
+    var attempt = 0;
+    attempt < 6 && photoSizeItem.evaluate().isEmpty;
+    attempt++
+  ) {
+    await tester.drag(sheet, const Offset(0, -200));
+    await tester.pumpAndSettle();
+  }
+  await tester.pumpAndSettle();
+  await tester.tap(photoSizeItem);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUpAll(() async {
     await initializeDateFormatting('tr_TR');
@@ -31,10 +56,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Diğer işlemler'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Fotoğraf boyutu').last);
-    await tester.pumpAndSettle();
+    await _openPhotoSizeMenu(tester);
     await tester.tap(find.text('72 × 72 px'));
     await tester.pumpAndSettle();
 
@@ -60,10 +82,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Diğer işlemler'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Fotoğraf boyutu').last);
-    await tester.pumpAndSettle();
+    await _openPhotoSizeMenu(tester);
     await tester.tap(find.text('Özel ölçüler'));
     await tester.pumpAndSettle();
 

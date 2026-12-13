@@ -51,7 +51,8 @@ class HomeScreen extends ConsumerStatefulWidget {
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends ConsumerState<HomeScreen> {
+class _HomeScreenState extends ConsumerState<HomeScreen>
+    with WidgetsBindingObserver {
   List<Note> _allNotes = [];
   List<Note> _filteredNotes = [];
   bool _isLoading = true;
@@ -76,10 +77,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String _lockBackgroundAlignment = 'center';
   final TextEditingController _searchController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
+  DateTime? _backgroundedAt;
+  bool _isAutoLocking = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadNotes());
     _loadSearchAppearance();
     _loadAppBackground();
@@ -89,8 +93,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _backgroundedAt ??= DateTime.now();
+      return;
+    }
+    if (state != AppLifecycleState.resumed) return;
+
+    final backgroundedAt = _backgroundedAt;
+    _backgroundedAt = null;
+    if (backgroundedAt != null) {
+      unawaited(_lockIfAutoLockIsDue(backgroundedAt));
+    }
+  }
+
+  Future<void> _lockIfAutoLockIsDue(DateTime backgroundedAt) async {
+    if (!mounted || _isAutoLocking || !await SecurityService.isPinSet()) return;
+    if (!await SecurityService.isAutoLockEnabled()) return;
+    final delayMinutes = await SecurityService.getAutoLockDelayMinutes();
+    if (!mounted || _isAutoLocking) return;
+    if (DateTime.now().difference(backgroundedAt) <
+        Duration(minutes: delayMinutes)) {
+      return;
+    }
+    _isAutoLocking = true;
+    _lockApp();
   }
 
   Future<void> _loadNotes() async {
@@ -1666,6 +1700,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final isPinSet = await SecurityService.isPinSet();
     final hasBiometrics = await SecurityService.isBiometricsAvailable();
     bool biometricsEnabled = await SecurityService.isBiometricsEnabled();
+    bool autoLockEnabled = await SecurityService.isAutoLockEnabled();
+    int autoLockDelayMinutes = await SecurityService.getAutoLockDelayMinutes();
     if (!mounted) return;
 
     final selectedAction = await showModalBottomSheet<String>(
@@ -1705,6 +1741,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                       const Divider(),
                       if (isPinSet) ...[
+                        SwitchListTile(
+                          secondary: const Icon(Icons.lock_clock_outlined),
+                          title: const Text('Otomatik kilitle'),
+                          subtitle: const Text(
+                            'Uygulama arka planda kaldığında PIN iste',
+                          ),
+                          value: autoLockEnabled,
+                          onChanged: (enabled) async {
+                            await SecurityService.setAutoLockEnabled(enabled);
+                            setModalState(() => autoLockEnabled = enabled);
+                          },
+                        ),
+                        if (autoLockEnabled)
+                          ListTile(
+                            leading: const Icon(Icons.timer_outlined),
+                            title: const Text('Kilitlenme süresi'),
+                            trailing: DropdownButton<int>(
+                              value: autoLockDelayMinutes,
+                              items: const [
+                                DropdownMenuItem(value: 0, child: Text('Hemen')),
+                                DropdownMenuItem(value: 1, child: Text('1 dk')),
+                                DropdownMenuItem(value: 5, child: Text('5 dk')),
+                                DropdownMenuItem(value: 15, child: Text('15 dk')),
+                              ],
+                              onChanged: (minutes) async {
+                                if (minutes == null) return;
+                                await SecurityService.setAutoLockDelayMinutes(
+                                  minutes,
+                                );
+                                setModalState(
+                                  () => autoLockDelayMinutes = minutes,
+                                );
+                              },
+                            ),
+                          ),
                         ListTile(
                           leading: const Icon(
                             Icons.lock_reset,

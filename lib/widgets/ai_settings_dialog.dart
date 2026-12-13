@@ -109,10 +109,17 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   // ── API Anahtarı ─────────────────────────────────────────────────────────
   Future<void> _saveKey() async {
     final key = _apiKeyController.text.trim();
-    if (key.isEmpty) {
-      await AiService.removeApiKey(providerId: _providerId);
-    } else {
-      await AiService.setApiKey(key, providerId: _providerId);
+    try {
+      if (key.isEmpty) {
+        await AiService.removeApiKey(providerId: _providerId);
+      } else {
+        await AiService.setApiKey(key, providerId: _providerId);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showSnack('Güvenli depoya erişilemedi; işlem tamamlanmadı.');
+      }
+      return;
     }
     if (!mounted) return;
     setState(() {
@@ -127,7 +134,14 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   }
 
   Future<void> _clearKey() async {
-    await AiService.removeApiKey(providerId: _providerId);
+    try {
+      await AiService.removeApiKey(providerId: _providerId);
+    } catch (_) {
+      if (mounted) {
+        _showSnack('Güvenli depoya erişilemedi; anahtar silinmedi.');
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _apiKeyController.clear();
