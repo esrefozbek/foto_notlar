@@ -39,11 +39,7 @@ class SelectionIndicator extends StatelessWidget {
         ),
       ),
       child: isSelected
-          ? Icon(
-              Icons.check_rounded,
-              color: Colors.white,
-              size: size * 0.66,
-            )
+          ? Icon(Icons.check_rounded, color: Colors.white, size: size * 0.66)
           : null,
     );
   }

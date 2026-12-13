@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/notes_backup_service.dart';
+import 'mat_transparent.dart';
 
 class BackupPasswordDialog extends StatefulWidget {
   const BackupPasswordDialog({super.key, required this.confirmPassword});
@@ -31,7 +32,7 @@ class _BackupPasswordDialogState extends State<BackupPasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return MatTransparentAlertDialog(
       title: Text(
         widget.confirmPassword
             ? 'Şifreli yedek oluştur'

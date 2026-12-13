@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../widgets/mat_transparent.dart';
+
 class CustomPhotoSizeDialog extends StatefulWidget {
   const CustomPhotoSizeDialog({
     super.key,
@@ -51,7 +53,7 @@ class _CustomPhotoSizeDialogState extends State<CustomPhotoSizeDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => MatTransparentAlertDialog(
     title: const Text('Özel fotoğraf ölçüsü'),
     content: Form(
       key: _formKey,

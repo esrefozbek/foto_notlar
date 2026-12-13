@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'mat_transparent.dart';
+
 class WordColorPickerDialog extends StatefulWidget {
   final int selectedColor;
   final bool allowDefault;
@@ -53,7 +55,7 @@ class _WordColorPickerDialogState extends State<WordColorPickerDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return AlertDialog(
+    return MatTransparentAlertDialog(
       title: const Text('Not rengi seç'),
       contentPadding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       content: SizedBox(

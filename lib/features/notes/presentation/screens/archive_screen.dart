@@ -6,6 +6,7 @@ import '../../domain/entities/note.dart';
 import '../../../../core/providers.dart';
 import '../../../../services/alarm_service.dart';
 import '../../../../services/app_background_service.dart';
+import '../../../../widgets/mat_transparent.dart';
 import '../../../../widgets/note_file_image.dart';
 
 class ArchiveScreen extends ConsumerStatefulWidget {
@@ -63,7 +64,7 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
   Future<void> _deletePermanently(Note note) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => MatTransparentAlertDialog(
         title: const Text('Not kalıcı olarak silinsin mi?'),
         content: Text('“${note.title}” notu arşivden ve cihazdan silinecek.'),
         actions: [
@@ -160,9 +161,9 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                           Icon(
                             Icons.archive_outlined,
                             size: 48,
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurfaceVariant,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
                           ),
                           const SizedBox(height: 12),
                           Text(
@@ -207,13 +208,12 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
                                       'fill' => BoxFit.fill,
                                       _ => BoxFit.cover,
                                     },
-                                    alignment: switch (
-                                      note.backgroundImageAlignment
-                                    ) {
-                                      'top' => Alignment.topCenter,
-                                      'bottom' => Alignment.bottomCenter,
-                                      _ => Alignment.center,
-                                    },
+                                    alignment:
+                                        switch (note.backgroundImageAlignment) {
+                                          'top' => Alignment.topCenter,
+                                          'bottom' => Alignment.bottomCenter,
+                                          _ => Alignment.center,
+                                        },
                                   ),
                                 ),
                               ),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui'; // Mat şeffaflık (BackdropFilter) için gerekli
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -17,16 +18,21 @@ import '../../data/datasources/local/note_file_storage.dart';
 import '../../../../core/providers.dart';
 import '../../../../services/alarm_service.dart';
 import '../../../../services/app_background_service.dart';
+import '../../../../services/glass_settings_controller.dart';
 import '../../../../services/note_storage.dart';
+import '../../../../services/note_share_service.dart';
 import '../../../../services/notes_backup_service.dart';
 import '../../../../services/location_service.dart';
 import '../../../../services/security_service.dart';
 import '../../../../services/media_import_service.dart';
 import '../../../../services/media_thumbnail_service.dart';
+import '../../../../services/ai_service.dart';
 import '../../../../widgets/ai_settings_dialog.dart';
 import '../../../../widgets/app_theme_settings_dialog.dart';
 import '../../../../widgets/backup_password_dialog.dart';
+import '../../../../widgets/frosted_glass_settings_dialog.dart';
 import '../../../../widgets/location_picker_widget.dart';
+import '../../../../widgets/mat_transparent.dart';
 import '../../../../widgets/note_card.dart';
 import '../../../../widgets/note_file_image.dart';
 import '../../../../widgets/search_appearance_dialog.dart';
@@ -36,6 +42,7 @@ import '../../../../screens/lock_screen.dart';
 import '../widgets/home_drawer.dart';
 import 'note_edit_screen.dart';
 import 'archive_screen.dart';
+import 'ai_index_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -50,11 +57,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _isLoading = true;
   bool _isGridView = true;
   bool _isReorderMode = false;
-  bool _isSearchVisible = false; // Arama çubuğu görünürlüğü
+  bool _isSearchVisible = false;
   bool _useUniformListCardHeight = false;
   double _bottomBarOpacity = 0.94;
   double _bottomBarShadow = 0.18;
   int? _bottomBarColorValue;
+
   String _searchQuery = '';
   String _searchFontFamily = 'default';
   int? _searchTextColorValue;
@@ -72,7 +80,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // `ref.refresh` sağlayıcıyı değiştirdiği için ilk frame'den sonra yükle.
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadNotes());
     _loadSearchAppearance();
     _loadAppBackground();
@@ -89,8 +96,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _loadNotes() async {
     if (!mounted) return;
     setState(() => _isLoading = true);
-    // Provider'ı tazele: HomeScreen hâlâ yerel bir kopyayla çalışıyor, ancak
-    // diskten okuma tek noktadan (NotesNotifier) yapılıyor.
     final notes = List<Note>.from(await ref.refresh(notesProvider.future));
     if (!mounted) return;
     _sortNotes(notes);
@@ -144,85 +149,115 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     var bottomBarOpacity = _bottomBarOpacity;
     var bottomBarShadow = _bottomBarShadow;
     var bottomBarColorValue = _bottomBarColorValue;
+
     final result = await showDialog<(double, double, int?)>(
-          context: context,
-          builder: (dialogContext) => StatefulBuilder(
-            builder: (context, setDialogState) => AlertDialog(
-              title: const Text('Alt çubuk görünümü'),
-              content: SizedBox(
+      context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.2),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
+              child: Container(
                 width: 380,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final selected = await showDialog<int>(
-                            context: context,
-                            builder: (_) => WordColorPickerDialog(
-                              selectedColor:
-                                  bottomBarColorValue ??
-                                  Theme.of(context).cardColor.toARGB32(),
-                              allowDefault: true,
-                            ),
-                          );
-                          if (selected != null) {
-                            setDialogState(
-                              () => bottomBarColorValue = selected < 0
-                                  ? null
-                                  : selected,
-                            );
-                          }
-                        },
-                        icon: Icon(
-                          Icons.circle,
-                          color: bottomBarColorValue == null
-                              ? Theme.of(context).cardColor
-                              : Color(bottomBarColorValue!),
-                        ),
-                        label: const Text('Renk seç'),
-                      ),
-                      Text('Opaklık: ${(bottomBarOpacity * 100).round()}%'),
-                      Slider(
-                        value: bottomBarOpacity,
-                        min: 0.15,
-                        max: 1,
-                        divisions: 17,
-                        onChanged: (value) =>
-                            setDialogState(() => bottomBarOpacity = value),
-                      ),
-                      Text(
-                        'Üst kenar gölgesi: ${(bottomBarShadow * 100).round()}%',
-                      ),
-                      Slider(
-                        value: bottomBarShadow,
-                        min: 0,
-                        max: 0.5,
-                        divisions: 10,
-                        onChanged: (value) =>
-                            setDialogState(() => bottomBarShadow = value),
-                      ),
-                    ],
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface.withValues(
+                    alpha: GlassSettingsController.instance.dialogOpacity,
                   ),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.2),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Alt çubuk görünümü',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 16),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final selected = await showDialog<int>(
+                          context: context,
+                          builder: (_) => WordColorPickerDialog(
+                            selectedColor:
+                                bottomBarColorValue ??
+                                Theme.of(context).cardColor.toARGB32(),
+                            allowDefault: true,
+                          ),
+                        );
+                        if (selected != null) {
+                          setDialogState(
+                            () => bottomBarColorValue = selected < 0
+                                ? null
+                                : selected,
+                          );
+                        }
+                      },
+                      icon: Icon(
+                        Icons.circle,
+                        color: bottomBarColorValue == null
+                            ? Theme.of(context).cardColor
+                            : Color(bottomBarColorValue!),
+                      ),
+                      label: const Text('Renk seç'),
+                    ),
+                    const SizedBox(height: 16),
+                    Text('Opaklık: ${(bottomBarOpacity * 100).round()}%'),
+                    Slider(
+                      value: bottomBarOpacity,
+                      min: 0.15,
+                      max: 1,
+                      divisions: 17,
+                      onChanged: (value) =>
+                          setDialogState(() => bottomBarOpacity = value),
+                    ),
+                    Text(
+                      'Üst kenar gölgesi: ${(bottomBarShadow * 100).round()}%',
+                    ),
+                    Slider(
+                      value: bottomBarShadow,
+                      min: 0,
+                      max: 0.5,
+                      divisions: 10,
+                      onChanged: (value) =>
+                          setDialogState(() => bottomBarShadow = value),
+                    ),
+                    const SizedBox(height: 24),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext),
+                          child: const Text('Vazgeç'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(dialogContext, (
+                            bottomBarOpacity,
+                            bottomBarShadow,
+                            bottomBarColorValue,
+                          )),
+                          child: const Text('Uygula'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('Vazgeç'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(
-                    dialogContext,
-                    (bottomBarOpacity, bottomBarShadow, bottomBarColorValue),
-                  ),
-                  child: const Text('Uygula'),
-                ),
-              ],
             ),
           ),
-        );
+        ),
+      ),
+    );
+
     if (result == null || !mounted) return;
     final preferences = await SharedPreferences.getInstance();
     await preferences.setDouble('home_bottom_bar_opacity', result.$1);
@@ -290,41 +325,67 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _showAppBackgroundSettings() async {
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Arka plan görselleri'),
-        content: SizedBox(
-          width: 380,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _buildBackgroundSettingRow(
-                dialogContext,
-                title: 'Ana sayfa',
-                path: _appBackgroundImagePath,
-                isLockScreen: false,
-                opacity: _homeBackgroundOpacity,
-                fit: _homeBackgroundFit,
-                alignment: _homeBackgroundAlignment,
+      barrierColor: Colors.black.withValues(alpha: 0.2),
+      builder: (dialogContext) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(24),
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
+            child: Container(
+              width: 380,
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface.withValues(
+                  alpha: GlassSettingsController.instance.dialogOpacity,
+                ),
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
               ),
-              const Divider(height: 24),
-              _buildBackgroundSettingRow(
-                dialogContext,
-                title: 'Kilit / PIN ekranı',
-                path: _lockBackgroundImagePath,
-                isLockScreen: true,
-                opacity: _lockBackgroundOpacity,
-                fit: _lockBackgroundFit,
-                alignment: _lockBackgroundAlignment,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Arka plan görselleri',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 16),
+                    _buildBackgroundSettingRow(
+                      dialogContext,
+                      title: 'Ana sayfa',
+                      path: _appBackgroundImagePath,
+                      isLockScreen: false,
+                      opacity: _homeBackgroundOpacity,
+                      fit: _homeBackgroundFit,
+                      alignment: _homeBackgroundAlignment,
+                    ),
+                    const Divider(height: 24),
+                    _buildBackgroundSettingRow(
+                      dialogContext,
+                      title: 'Kilit / PIN ekranı',
+                      path: _lockBackgroundImagePath,
+                      isLockScreen: true,
+                      opacity: _lockBackgroundOpacity,
+                      fit: _lockBackgroundFit,
+                      alignment: _lockBackgroundAlignment,
+                    ),
+                    const SizedBox(height: 16),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: const Text('Kapat'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ],
+            ),
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Kapat'),
-          ),
-        ],
       ),
     );
   }
@@ -370,24 +431,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         Row(
           children: [
-            TextButton.icon(
+            _backgroundActionButton(
+              icon: Icons.tune_rounded,
+              label: 'Görünüm',
               onPressed: () {
                 Navigator.pop(dialogContext);
                 unawaited(_showBackgroundDisplaySettings(isLockScreen));
               },
-              icon: const Icon(Icons.tune_rounded),
-              label: const Text('Görünüm'),
             ),
-            TextButton.icon(
+            _backgroundActionButton(
+              icon: Icons.photo_library_outlined,
+              label: 'Değiştir',
               onPressed: () {
                 Navigator.pop(dialogContext);
                 unawaited(_chooseAppBackgroundSource(isLockScreen));
               },
-              icon: const Icon(Icons.photo_library_outlined),
-              label: const Text('Değiştir'),
             ),
             if (path != null)
-              TextButton.icon(
+              _backgroundActionButton(
+                icon: Icons.delete_outline_rounded,
+                label: 'Kaldır',
                 onPressed: () async {
                   if (isLockScreen) {
                     await AppBackgroundService.clearLockPath();
@@ -404,12 +467,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   });
                   if (dialogContext.mounted) Navigator.pop(dialogContext);
                 },
-                icon: const Icon(Icons.delete_outline_rounded),
-                label: const Text('Kaldır'),
               ),
           ],
         ),
       ],
+    );
+  }
+
+  /// Dar ekranlarda eylemler ekran dışına taşmasın diye esnek buton.
+  ///
+  /// Butonlar `Expanded` ile paylaşılan genişliğe sığar; etiket tek satırda
+  /// kalır ve taşarsa üç nokta ile kısalır.
+  Widget _backgroundActionButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    return Expanded(
+      child: TextButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 18),
+        label: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          softWrap: false,
+        ),
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          minimumSize: const Size(0, 36),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+        ),
+      ),
     );
   }
 
@@ -436,118 +526,147 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final imagePath = isLockScreen
         ? _lockBackgroundImagePath
         : _appBackgroundImagePath;
+
     final result = await showDialog<BackgroundDisplaySettings>(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.2),
       builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(
-            isLockScreen ? 'Kilit ekranı görünümü' : 'Ana sayfa görünümü',
-          ),
-          content: SizedBox(
-            width: 380,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    height: 130,
-                    width: double.infinity,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.surfaceContainer,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: imagePath == null
-                          ? const Center(
-                              child: Icon(Icons.wallpaper_outlined, size: 36),
-                            )
-                          : ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: Opacity(
-                                opacity: opacity,
-                                child: NoteFileImage(
-                                  path: imagePath,
-                                  fit: _backgroundBoxFit(fit),
-                                  alignment: _backgroundAlignment(alignment),
+        builder: (context, setDialogState) => Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
+              child: Container(
+                width: 380,
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface.withValues(
+                    alpha: GlassSettingsController.instance.dialogOpacity,
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.2),
+                  ),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isLockScreen
+                          ? 'Kilit ekranı görünümü'
+                          : 'Ana sayfa görünümü',
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      height: 130,
+                      width: double.infinity,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.surfaceContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: imagePath == null
+                            ? const Center(
+                                child: Icon(Icons.wallpaper_outlined, size: 36),
+                              )
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: Opacity(
+                                  opacity: opacity,
+                                  child: NoteFileImage(
+                                    path: imagePath,
+                                    fit: _backgroundBoxFit(fit),
+                                    alignment: _backgroundAlignment(alignment),
+                                  ),
                                 ),
                               ),
-                            ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 18),
-                  Text('Görsel opaklığı: ${(opacity * 100).round()}%'),
-                  Slider(
-                    value: opacity,
-                    min: 0,
-                    max: 1,
-                    divisions: 20,
-                    label: '${(opacity * 100).round()}%',
-                    onChanged: (value) => setDialogState(() => opacity = value),
-                  ),
-                  const SizedBox(height: 8),
-                  const Text('Görselin ekrana yerleşimi'),
-                  DropdownButton<String>(
-                    value: fit,
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'cover',
-                        child: Text('Ekranı kapla, gerekirse kırp'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'contain',
-                        child: Text('Tamamını göster, ortala'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'fill',
-                        child: Text('Ekrana yay, esnet'),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) setDialogState(() => fit = value);
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  const Text('Dikey konum'),
-                  DropdownButton<String>(
-                    value: alignment,
-                    isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(value: 'top', child: Text('Üst')),
-                      DropdownMenuItem(value: 'center', child: Text('Orta')),
-                      DropdownMenuItem(value: 'bottom', child: Text('Alt')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setDialogState(() => alignment = value);
-                      }
-                    },
-                  ),
-                ],
+                    const SizedBox(height: 18),
+                    Text('Görsel opaklığı: ${(opacity * 100).round()}%'),
+                    Slider(
+                      value: opacity,
+                      min: 0,
+                      max: 1,
+                      divisions: 20,
+                      label: '${(opacity * 100).round()}%',
+                      onChanged: (value) =>
+                          setDialogState(() => opacity = value),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text('Görselin ekrana yerleşimi'),
+                    DropdownButton<String>(
+                      value: fit,
+                      isExpanded: true,
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'cover',
+                          child: Text('Ekranı kapla, gerekirse kırp'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'contain',
+                          child: Text('Tamamını göster, ortala'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'fill',
+                          child: Text('Ekrana yay, esnet'),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) setDialogState(() => fit = value);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    const Text('Dikey konum'),
+                    DropdownButton<String>(
+                      value: alignment,
+                      isExpanded: true,
+                      items: const [
+                        DropdownMenuItem(value: 'top', child: Text('Üst')),
+                        DropdownMenuItem(value: 'center', child: Text('Orta')),
+                        DropdownMenuItem(value: 'bottom', child: Text('Alt')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setDialogState(() => alignment = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 24),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dialogContext),
+                          child: const Text('Vazgeç'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(
+                            dialogContext,
+                            BackgroundDisplaySettings(
+                              opacity: opacity,
+                              fit: fit,
+                              alignment: alignment,
+                            ),
+                          ),
+                          child: const Text('Uygula'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Vazgeç'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(
-                dialogContext,
-                BackgroundDisplaySettings(
-                  opacity: opacity,
-                  fit: fit,
-                  alignment: alignment,
-                ),
-              ),
-              child: const Text('Uygula'),
-            ),
-          ],
         ),
       ),
     );
+
     if (result == null || !mounted) return;
     await AppBackgroundService.saveDisplaySettings(
       lockScreen: isLockScreen,
@@ -569,20 +688,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _chooseAppBackgroundSource(bool isLockScreen) async {
     final source = await showModalBottomSheet<String>(
       context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Wrap(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Telefondaki fotoğraflar'),
-              onTap: () => Navigator.pop(sheetContext, 'gallery'),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) => ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
+          child: Container(
+            color: Theme.of(context).cardColor.withValues(
+              alpha: GlassSettingsController.instance.sheetOpacity,
             ),
-            ListTile(
-              leading: const Icon(Icons.collections_outlined),
-              title: const Text('Notlarımdaki fotoğraflar'),
-              onTap: () => Navigator.pop(sheetContext, 'notes'),
+            child: SafeArea(
+              child: Wrap(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.photo_library_outlined),
+                    title: const Text('Telefondaki fotoğraflar'),
+                    onTap: () => Navigator.pop(sheetContext, 'gallery'),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.collections_outlined),
+                    title: const Text('Notlarımdaki fotoğraflar'),
+                    onTap: () => Navigator.pop(sheetContext, 'notes'),
+                  ),
+                ],
+              ),
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -616,7 +751,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     final selectedPath = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => MatTransparentAlertDialog(
         title: const Text('Notlarımdaki fotoğraflar'),
         content: SizedBox(
           width: 420,
@@ -755,7 +890,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         .updateNote(note.id, (stored) => stored.isArchived = false);
   }
 
-  /// Sıralama: pinliler üstte → orderIndex → güncellenme tarihi
   void _sortNotes(List<Note> notes) {
     notes.sort((a, b) {
       if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
@@ -779,8 +913,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             note.audios.any((a) => a.name.toLowerCase().contains(q)) ||
             note.videos.any((v) => v.name.toLowerCase().contains(q)) ||
             note.locations.any(
-              (location) =>
-                  location.displayName.toLowerCase().contains(q),
+              (location) => location.displayName.toLowerCase().contains(q),
             ) ||
             note.searchableAiText.contains(q);
       }).toList();
@@ -795,9 +928,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         builder: (context) => NoteEditScreen(initialLocation: initialLocation),
       ),
     );
-    final freshNotes = List<Note>.from(
-      await ref.refresh(notesProvider.future),
-    );
+    final freshNotes = List<Note>.from(await ref.refresh(notesProvider.future));
     if (newNote != null && !freshNotes.any((n) => n.id == newNote.id)) {
       newNote.orderIndex = 0;
       for (final n in freshNotes) {
@@ -805,6 +936,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       }
       freshNotes.insert(0, newNote);
       await ref.read(notesProvider.notifier).saveAll(freshNotes);
+
+      unawaited(AiService.processNoteAiIndex(newNote));
     }
     if (!mounted) return;
     _sortNotes(freshNotes);
@@ -815,7 +948,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _quickLocationNote() async {
-    // GPS'ten mevcut konumu al; izin/yoksa manuel seçiciye düş.
     final result = await showDialog<Object>(
       context: context,
       barrierDismissible: false,
@@ -827,9 +959,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
     if (result is LocationServiceException) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(result.message)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(result.message)));
     }
     final manualLocation = await showDialog<LocationItem>(
       context: context,
@@ -851,13 +982,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
     );
 
-    // Her halükarda en güncel notları diskten yükle
-    final freshNotes = List<Note>.from(
-      await ref.refresh(notesProvider.future),
-    );
+    final freshNotes = List<Note>.from(await ref.refresh(notesProvider.future));
     if (updatedNote != null && !freshNotes.any((n) => n.id == updatedNote.id)) {
       freshNotes.insert(0, updatedNote);
       await ref.read(notesProvider.notifier).saveAll(freshNotes);
+
+      unawaited(AiService.processNoteAiIndex(updatedNote));
     }
     if (!mounted) return;
     _sortNotes(freshNotes);
@@ -898,7 +1028,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _deleteNote(Note note) async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MatTransparentAlertDialog(
         title: const Text('Notu Sil'),
         content: Text(
           '"${note.title}" başlıklı notu silmek istediğinize emin misiniz?',
@@ -922,9 +1052,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final deleted = await ref.read(notesProvider.notifier).delete(note.id);
       if (!mounted) return;
       if (!deleted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Not silinemedi.')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Not silinemedi.')));
         return;
       }
       setState(() {
@@ -937,9 +1066,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _duplicateNote(Note note) async {
-    final notes = List<Note>.from(
-      await ref.refresh(notesProvider.future),
-    );
+    final notes = List<Note>.from(await ref.refresh(notesProvider.future));
     final now = DateTime.now();
     final existingTitles = notes.map((item) => item.title).toSet();
     final baseTitle = '${note.title} (Kopya)';
@@ -954,7 +1081,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     while (notes.any((item) => item.id == copyId)) {
       copyId = '${now.microsecondsSinceEpoch}-${suffix++}';
     }
-    // Note IDs are immutable, so construct the duplicate with the new identity.
     final duplicate = Note.fromMap({
       ...note.toMap(),
       'content': note.content,
@@ -990,7 +1116,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         .showSnackBar(SnackBar(content: Text('“$copyTitle” oluşturuldu.')));
   }
 
-  // ── Dışarıdan Hızlı Alarm Kurma ──────────────────────────────────────────
   Future<void> _quickSetAlarm(Note note) async {
     final picked = await AlarmService.showAlarmPicker(
       context,
@@ -999,7 +1124,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     if (picked != null) {
       if (picked.year == 1970) {
-        // Kaldır
         await AlarmService.cancelAlarm(note.id);
         setState(() => note.reminderDateTime = null);
         await ref
@@ -1011,15 +1135,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           );
         }
       } else {
-        // Yeni alarm
         setState(() => note.reminderDateTime = picked);
         await AlarmService.scheduleAlarm(note);
         await ref
             .read(notesProvider.notifier)
-            .updateNote(
-              note.id,
-              (stored) => stored.reminderDateTime = picked,
-            );
+            .updateNote(note.id, (stored) => stored.reminderDateTime = picked);
         if (mounted) {
           final formatted = DateFormat(
             'd MMMM yyyy, HH:mm',
@@ -1036,14 +1156,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  // ── Sürükle-bırak sıralama ───────────────────────────────────────────────
   void _onReorder(int oldIndex, int newIndex) {
     if (oldIndex < 0 || oldIndex >= _filteredNotes.length) return;
     setState(() {
       final note = _filteredNotes.removeAt(oldIndex);
-      // Pinli notlar yalnızca pinli bölüm içinde kalabilir; pinsizler de
-      // yalnızca pinsiz bölüm içinde. Böylece elle sıralama, _sortNotes'un
-      // "pinliler önce" kuralıyla çelişmez ve yeniden açılışta sıra bozulmaz.
       final pinnedCount = _filteredNotes.where((n) => n.isPinned).length;
       final minIndex = note.isPinned ? 0 : pinnedCount;
       final maxIndex = note.isPinned ? pinnedCount : _filteredNotes.length;
@@ -1071,10 +1187,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
     unawaited(ref.read(notesProvider.notifier).saveAll(_allNotes));
   }
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // HIZLI EYLEMLER
-  // ─────────────────────────────────────────────────────────────────────────
 
   Future<void> _quickVoiceNote() async {
     final result = await showDialog<VoiceRecordingResult>(
@@ -1413,17 +1525,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       if (thumbnailPath.isEmpty) return;
 
       var attached = false;
-      final updated = await ref
-          .read(notesProvider.notifier)
-          .updateNote(noteId, (note) {
-            final videoIndex = note.videos.indexWhere(
-              (video) => video.id == videoId,
-            );
-            if (videoIndex != -1) {
-              note.videos[videoIndex].thumbnailFilePath = thumbnailPath;
-              attached = true;
-            }
-          });
+      final updated = await ref.read(notesProvider.notifier).updateNote(
+        noteId,
+        (note) {
+          final videoIndex = note.videos.indexWhere(
+            (video) => video.id == videoId,
+          );
+          if (videoIndex != -1) {
+            note.videos[videoIndex].thumbnailFilePath = thumbnailPath;
+            attached = true;
+          }
+        },
+      );
       if (!updated || !attached) {
         final notes = await NoteStorage.loadNotes();
         await NoteFileStorage.deleteUnreferenced({
@@ -1545,9 +1658,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _sortNotes(_allNotes);
     setState(() => _applyFilter());
     await ref.read(notesProvider.notifier).saveAll(_allNotes);
+
+    unawaited(AiService.processNoteAiIndex(note));
   }
 
-  // ── Güvenlik ──────────────────────────────────────────────────────────────
   Future<void> _showSecuritySettings() async {
     final isPinSet = await SecurityService.isPinSet();
     final hasBiometrics = await SecurityService.isBiometricsAvailable();
@@ -1556,146 +1670,158 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final selectedAction = await showModalBottomSheet<String>(
       context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16.0),
-            child: Wrap(
-              children: [
-                ListTile(
-                  leading: Icon(
-                    Icons.shield_outlined,
-                    color: Theme.of(context).colorScheme.primary,
-                    size: 28,
-                  ),
-                  title: Text(
-                    'Güvenlik & Kilit Ayarları',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      builder: (ctx) => ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
+          child: Container(
+            color: Theme.of(context).cardColor.withValues(
+              alpha: GlassSettingsController.instance.sheetOpacity,
+            ),
+            child: StatefulBuilder(
+              builder: (ctx, setModalState) => SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16.0),
+                  child: Wrap(
+                    children: [
+                      ListTile(
+                        leading: Icon(
+                          Icons.shield_outlined,
+                          color: Theme.of(context).colorScheme.primary,
+                          size: 28,
+                        ),
+                        title: Text(
+                          'Güvenlik & Kilit Ayarları',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 18,
+                          ),
+                        ),
+                      ),
+                      const Divider(),
+                      if (isPinSet) ...[
+                        ListTile(
+                          leading: const Icon(
+                            Icons.lock_reset,
+                            color: Colors.blueAccent,
+                          ),
+                          title: const Text('PIN Kodunu Değiştir'),
+                          onTap: () async {
+                            Navigator.pop(ctx);
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const LockScreen(
+                                  mode: LockScreenMode.changePin,
+                                  canCancel: true,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        if (hasBiometrics)
+                          SwitchListTile(
+                            secondary: Icon(
+                              Icons.fingerprint,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            title: const Text('Parmak İzi ile Giriş'),
+                            value: biometricsEnabled,
+                            onChanged: (val) async {
+                              await SecurityService.setBiometricsEnabled(val);
+                              setModalState(() => biometricsEnabled = val);
+                            },
+                          ),
+                        ListTile(
+                          leading: const Icon(
+                            Icons.lock_outline,
+                            color: Colors.orangeAccent,
+                          ),
+                          title: const Text('Uygulamayı Hemen Kilitle'),
+                          onTap: () => Navigator.pop(ctx, 'lock'),
+                        ),
+                        ListTile(
+                          leading: const Icon(
+                            Icons.no_encryption_outlined,
+                            color: Colors.redAccent,
+                          ),
+                          title: const Text(
+                            'PIN Kilidini Kaldır',
+                            style: TextStyle(color: Colors.redAccent),
+                          ),
+                          onTap: () async {
+                            Navigator.pop(ctx);
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (c) => MatTransparentAlertDialog(
+                                title: const Text('PIN Kilidini Kaldır'),
+                                content: const Text(
+                                  'PIN kilidini kaldırmak istediğinize emin misiniz?',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(c, false),
+                                    child: const Text('Vazgeç'),
+                                  ),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.redAccent,
+                                    ),
+                                    onPressed: () => Navigator.pop(c, true),
+                                    child: const Text(
+                                      'Kaldır',
+                                      style: TextStyle(color: Colors.white),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm == true) {
+                              await SecurityService.removePin();
+                            }
+                          },
+                        ),
+                      ] else ...[
+                        ListTile(
+                          leading: Icon(
+                            Icons.lock_outline,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          title: const Text('PIN Kilidi Oluştur'),
+                          subtitle: const Text(
+                            'Notlarınızı korumak için 4 haneli şifre belirleyin',
+                          ),
+                          onTap: () async {
+                            Navigator.pop(ctx);
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const LockScreen(
+                                  mode: LockScreenMode.setup,
+                                  canCancel: true,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const Divider(),
-                if (isPinSet) ...[
-                  ListTile(
-                    leading: const Icon(
-                      Icons.lock_reset,
-                      color: Colors.blueAccent,
-                    ),
-                    title: const Text('PIN Kodunu Değiştir'),
-                    onTap: () async {
-                      Navigator.pop(ctx);
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const LockScreen(
-                            mode: LockScreenMode.changePin,
-                            canCancel: true,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  if (hasBiometrics)
-                    SwitchListTile(
-                      secondary: Icon(
-                        Icons.fingerprint,
-                        color: Theme.of(context).colorScheme.primary,
-                      ),
-                      title: const Text('Parmak İzi ile Giriş'),
-                      value: biometricsEnabled,
-                      onChanged: (val) async {
-                        await SecurityService.setBiometricsEnabled(val);
-                        setModalState(() => biometricsEnabled = val);
-                      },
-                    ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.lock_outline,
-                      color: Colors.orangeAccent,
-                    ),
-                    title: const Text('Uygulamayı Hemen Kilitle'),
-                    onTap: () => Navigator.pop(ctx, 'lock'),
-                  ),
-                  ListTile(
-                    leading: const Icon(
-                      Icons.no_encryption_outlined,
-                      color: Colors.redAccent,
-                    ),
-                    title: const Text(
-                      'PIN Kilidini Kaldır',
-                      style: TextStyle(color: Colors.redAccent),
-                    ),
-                    onTap: () async {
-                      Navigator.pop(ctx);
-                      final confirm = await showDialog<bool>(
-                        context: context,
-                        builder: (c) => AlertDialog(
-                          title: const Text('PIN Kilidini Kaldır'),
-                          content: const Text(
-                            'PIN kilidini kaldırmak istediğinize emin misiniz?',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(c, false),
-                              child: const Text('Vazgeç'),
-                            ),
-                            ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.redAccent,
-                              ),
-                              onPressed: () => Navigator.pop(c, true),
-                              child: const Text(
-                                'Kaldır',
-                                style: TextStyle(color: Colors.white),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                      if (confirm == true) await SecurityService.removePin();
-                    },
-                  ),
-                ] else ...[
-                  ListTile(
-                    leading: Icon(
-                      Icons.lock_outline,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    title: const Text('PIN Kilidi Oluştur'),
-                    subtitle: const Text(
-                      'Notlarınızı korumak için 4 haneli şifre belirleyin',
-                    ),
-                    onTap: () async {
-                      Navigator.pop(ctx);
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const LockScreen(
-                            mode: LockScreenMode.setup,
-                            canCancel: true,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         ),
       ),
     );
-    // Alt menü tamamen kapandıktan sonra kilitle: HomeScreen hâlâ en üstteki
-    // route olduğunda `pushReplacement` onu güvenle kaldırır.
     if (!mounted || selectedAction != 'lock') return;
     _lockApp();
   }
-
-  // ──────────────────────────────────────────────────────────────────────────
-  // YEDEKLEME / GERİ YÜKLEME
-  // ──────────────────────────────────────────────────────────────────────────
 
   Future<void> _exportBackup() async {
     final password = await showDialog<String>(
@@ -1848,7 +1974,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => MatTransparentAlertDialog(
         title: const Text('SQLite veritabanını dışa aktar?'),
         content: const Text(
           'Bu dosya parola ile korunmaz. Not metinleri ve medya dosyaları '
@@ -1914,7 +2040,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<BackupImportMode?> _chooseBackupImportMode() {
     return showDialog<BackupImportMode>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (dialogContext) => MatTransparentAlertDialog(
         title: const Text('Yedek nasıl yüklensin?'),
         content: const Text(
           'Birleştirme, aynı kimliğe sahip mevcut notları korur. '
@@ -1943,7 +2069,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<bool> _confirmBackupReplace(int noteCount) async {
     return await showDialog<bool>(
           context: context,
-          builder: (dialogContext) => AlertDialog(
+          builder: (dialogContext) => MatTransparentAlertDialog(
             title: const Text('Mevcut notlar değiştirilsin mi?'),
             content: Text(
               'Telefondaki $noteCount not ve bu notlara bağlı dosyalar '
@@ -1971,7 +2097,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
+      builder: (_) => MatTransparentAlertDialog(
         content: Row(
           children: [
             const CircularProgressIndicator(),
@@ -2017,9 +2143,94 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (mounted) _showBackupMessage(message);
   }
 
+  Future<void> _openAiIndex() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const AiIndexScreen()),
+    );
+  }
+
+  Future<void> _openAiSettings() async {
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (context) => const AiSettingsDialog(),
+    );
+    if (updated == true) {
+      _loadNotes();
+    }
+  }
+
+  /// Ana sayfadaki küçük AI durum noktası (arama simgesinin yanında).
+  Widget _buildAiStatusDot() {
+    return ValueListenableBuilder<AiStatusSnapshot>(
+      valueListenable: AiService.statusNotifier,
+      builder: (context, status, _) {
+        final color = switch (status.status) {
+          AiStatus.ready => Colors.green,
+          AiStatus.quota => Colors.orange,
+          AiStatus.offline => Colors.redAccent,
+          AiStatus.unknown => Colors.blueGrey,
+        };
+        return Tooltip(
+          message: 'AI: ${status.message}',
+          child: InkWell(
+            onTap: _openAiSettings,
+            borderRadius: BorderRadius.circular(20),
+            child: Padding(
+              padding: const EdgeInsets.all(5),
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: color,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.surface,
+                    width: 1.5,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: color.withValues(alpha: 0.5),
+                      blurRadius: 4,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Bir notu AI ile yeniden indeksler ve sonucu bildirir.
+  Future<void> _reindexNote(Note note) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(content: Text('"${note.title}" AI ile indeksleniyor…')),
+    );
+    try {
+      final result = await AiService.indexSingleNote(note);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            result.engine == 'offline'
+                ? '⚠️ Çevrimdışı indekslendi. AI bağlantısını kontrol edin.'
+                : '✅ AI ile indekslendi • ${result.engineModel ?? result.engine}',
+          ),
+        ),
+      );
+      _loadNotes();
+    } catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('❌ İndeksleme hatası: $error')),
+      );
+    }
+  }
+
   void _lockApp() {
-    // `pushReplacement` HomeScreen'i kaldıracağı için `onSuccess` çalıştığında
-    // bu ekranın `context`'i artık geçersiz olur. Navigator'ı şimdiden yakala.
     final navigator = Navigator.of(context);
     navigator.pushReplacement(
       MaterialPageRoute(
@@ -2035,9 +2246,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // BUILD
-  // ─────────────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
     final searchTextColor = _searchTextColorValue == null
@@ -2073,15 +2281,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 .length,
             useUniformListCardHeight: _useUniformListCardHeight,
             onOpenArchive: _openArchive,
-            onOpenAiSettings: () async {
-              final updated = await showDialog<bool>(
-                context: context,
-                builder: (context) => const AiSettingsDialog(),
-              );
-              if (updated == true) {
-                _loadNotes();
-              }
-            },
+            onOpenGlassSettings: () => FrostedGlassSettingsDialog.show(context),
+
+            onOpenAiSettings: _openAiSettings,
             onOpenThemeSettings: () {
               showDialog<void>(
                 context: context,
@@ -2096,6 +2298,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             onExportBackup: _exportBackup,
             onImportBackup: _importBackup,
             onExportSqliteDatabase: _exportSqliteDatabase,
+            onOpenAiIndex: _openAiIndex,
           ),
           body: Stack(
             children: [
@@ -2108,7 +2311,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     ? _buildReorderList()
                     : (_isGridView ? _buildGridView() : _buildListView()),
               ),
-              // Arama Kutusu (Klavye açıldığında dinamik olarak yukarı kayar)
               if (_isSearchVisible)
                 Positioned(
                   bottom: MediaQuery.of(context).viewInsets.bottom + 80,
@@ -2171,126 +2373,171 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ],
           ),
 
-          // YENİ ALT BAR: Tüm Kontroller Burada
-          bottomNavigationBar: Container(
-            margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: Color(
-                _bottomBarColorValue ?? Theme.of(context).cardColor.toARGB32(),
-              ).withValues(alpha: _bottomBarOpacity),
-              boxShadow: [
-                if (_bottomBarShadow > 0)
-                  BoxShadow(
-                    color: const Color.fromARGB(255, 16, 16, 16),
-                    blurRadius: 6 + _bottomBarShadow * 28,
-                    offset: const Offset(0, 5),
-                  ),
-              ],
-              borderRadius: BorderRadius.circular(30),
-            ),
-            child: SafeArea(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  // Sol Taraf: Menü ve Arama İkonları
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Builder(
-                        builder: (context) => IconButton(
-                          icon: Icon(
-                            Icons.menu,
-                            color: Theme.of(context).colorScheme.onSurface,
+          bottomNavigationBar: SafeArea(
+            top: false,
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              height: 56,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  if (_bottomBarShadow > 0)
+                    BoxShadow(
+                      color: const Color.fromARGB(255, 16, 16, 16),
+                      blurRadius: 6 + _bottomBarShadow * 28,
+                      offset: const Offset(0, 5),
+                    ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 12.0, sigmaY: 12.0),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    color: Color(
+                      _bottomBarColorValue ??
+                          Theme.of(context).cardColor.toARGB32(),
+                    ).withValues(alpha: 0.6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.start,
+                            children: [
+                              Container(
+                                margin: const EdgeInsets.only(left: 4),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(context).colorScheme.primary
+                                      .withValues(alpha: 0.12),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: IconButton(
+                                  icon: Icon(
+                                    _isSearchVisible
+                                        ? Icons.close
+                                        : Icons.search,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                    size: 26,
+                                  ),
+                                  onPressed: () {
+                                    setState(() {
+                                      if (_isSearchVisible) {
+                                        _searchController.clear();
+                                        _searchQuery = '';
+                                        _applyFilter();
+                                      }
+                                      _isSearchVisible = !_isSearchVisible;
+                                    });
+                                  },
+                                  tooltip: _isSearchVisible ? 'Kapat' : 'Ara',
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.all(8),
+                                  constraints: const BoxConstraints(),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              _buildAiStatusDot(),
+                              const SizedBox(width: 4),
+                              IconButton(
+                                icon: Icon(
+                                  _isReorderMode
+                                      ? Icons.check_circle_rounded
+                                      : Icons.swap_vert_rounded,
+                                  color: _isReorderMode
+                                      ? Colors.green
+                                      : Theme.of(context).colorScheme.onSurface,
+                                  size: 26,
+                                ),
+                                tooltip: _isReorderMode
+                                    ? 'Sıralamayı Bitir'
+                                    : 'Sürükleyerek Sırala',
+                                onPressed: () => setState(
+                                  () => _isReorderMode = !_isReorderMode,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                              ),
+                              IconButton(
+                                icon: Icon(
+                                  _isGridView
+                                      ? Icons.view_list_rounded
+                                      : Icons.grid_view_rounded,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurface,
+                                  size: 26,
+                                ),
+                                tooltip: _isGridView
+                                    ? 'Liste Görünümü'
+                                    : 'Izgara Görünümü',
+                                onPressed: () => setState(() {
+                                  _isGridView = !_isGridView;
+                                  _isReorderMode = false;
+                                }),
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                              ),
+                            ],
                           ),
-                          onPressed: () => Scaffold.of(context).openDrawer(),
-                          tooltip: 'Menücüğüm',
                         ),
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          _isSearchVisible ? Icons.close : Icons.search,
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
-                        onPressed: () {
-                          setState(() {
-                            if (_isSearchVisible) {
-                              _searchController.clear();
-                              _searchQuery = '';
-                              _applyFilter();
-                            }
-                            _isSearchVisible = !_isSearchVisible;
-                          });
-                        },
-                        tooltip: _isSearchVisible ? 'Kapat' : 'Ara',
-                      ),
-                    ],
-                  ),
-
-                  // Orta Taraf: Sıralama ve Görünüm İkonları
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: Icon(
-                          _isReorderMode
-                              ? Icons.check_circle_rounded
-                              : Icons.swap_vert_rounded,
-                          color: _isReorderMode
-                              ? Colors.green
-                              : Theme.of(context).colorScheme.onSurface,
-                        ),
-                        tooltip: _isReorderMode
-                            ? 'Sıralamayı Bitir'
-                            : 'Sürükleyerek Sırala',
-                        onPressed: () =>
-                            setState(() => _isReorderMode = !_isReorderMode),
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          _isGridView
-                              ? Icons.view_list_rounded
-                              : Icons.grid_view_rounded,
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
-                        tooltip: _isGridView
-                            ? 'Liste Görünümü'
-                            : 'Izgara Görünümü',
-                        onPressed: () => setState(() {
-                          _isGridView = !_isGridView;
-                          _isReorderMode = false;
-                        }),
-                      ),
-                    ],
-                  ),
-
-                  // Sağ Taraf: Yeni Not Ekle Butonu (+)
-                  InkWell(
-                    onTap: _showQuickAddMenu, // Yeni fonksiyon çağırılıyor
-                    borderRadius: BorderRadius.circular(50),
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.primary,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Theme.of(context).colorScheme.primary
-                                .withValues(alpha: 0.3),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
+                        Builder(
+                          builder: (context) => IconButton(
+                            icon: Icon(
+                              Icons.menu,
+                              color: Theme.of(context).colorScheme.onSurface,
+                              size: 32,
+                            ),
+                            onPressed: () => Scaffold.of(context).openDrawer(),
+                            tooltip: 'Menü',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
                           ),
-                        ],
-                      ),
-                      child: const Icon(
-                        Icons.add,
-                        color: Colors.white,
-                        size: 24,
-                      ),
+                        ),
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              InkWell(
+                                onTap: _showQuickAddMenu,
+                                borderRadius: BorderRadius.circular(50),
+                                child: Container(
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .primary
+                                            .withValues(alpha: 0.3),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.add,
+                                    color: Colors.white,
+                                    size: 26,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -2299,94 +2546,110 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // YENİ: + Butonuna Basınca Açılan Menü (Metin, Ses, Foto, Video, Belge)
   void _showQuickAddMenu() {
     showModalBottomSheet(
       context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16.0, horizontal: 8.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Yeni Not Oluştur',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      builder: (ctx) => ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
+          child: Container(
+            color: Theme.of(context).cardColor.withValues(
+              alpha: GlassSettingsController.instance.sheetOpacity,
+            ),
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 16.0,
+                  horizontal: 8.0,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Yeni Not Oluştur',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Wrap(
+                      spacing: 16,
+                      runSpacing: 16,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        _buildAddOption(
+                          icon: Icons.edit_note_rounded,
+                          label: 'Metin',
+                          color: Colors.teal,
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _addNewNote();
+                          },
+                        ),
+                        _buildAddOption(
+                          icon: Icons.mic_rounded,
+                          label: 'Ses',
+                          color: const Color.fromARGB(255, 60, 60, 60),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _quickVoiceNote();
+                          },
+                        ),
+                        _buildAddOption(
+                          icon: Icons.camera_alt_rounded,
+                          label: 'Foto',
+                          color: const Color.fromARGB(255, 47, 47, 47),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _quickPhotoNote();
+                          },
+                        ),
+                        _buildAddOption(
+                          icon: Icons.videocam_rounded,
+                          label: 'Video',
+                          color: const Color.fromARGB(255, 119, 22, 255),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _quickVideoNote();
+                          },
+                        ),
+                        _buildAddOption(
+                          icon: Icons.attach_file_rounded,
+                          label: 'Belge',
+                          color: const Color.fromARGB(255, 0, 128, 255),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _quickDocumentNote();
+                          },
+                        ),
+                        _buildAddOption(
+                          icon: Icons.location_on_rounded,
+                          label: 'Konum',
+                          color: Colors.green,
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _quickLocationNote();
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 20),
-              // Wrap kullanıldı, böylece 5 seçenek de rahatça sığar
-              Wrap(
-                spacing: 16,
-                runSpacing: 16,
-                alignment: WrapAlignment.center,
-                children: [
-                  _buildAddOption(
-                    icon: Icons.edit_note_rounded,
-                    label: 'Metin',
-                    color: Colors.teal,
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _addNewNote();
-                    },
-                  ),
-                  _buildAddOption(
-                    icon: Icons.mic_rounded,
-                    label: 'Ses',
-                    color: const Color.fromARGB(255, 60, 60, 60),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _quickVoiceNote();
-                    },
-                  ),
-                  _buildAddOption(
-                    icon: Icons.camera_alt_rounded,
-                    label: 'Foto',
-                    color: const Color.fromARGB(255, 47, 47, 47),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _quickPhotoNote();
-                    },
-                  ),
-                  _buildAddOption(
-                    icon: Icons.videocam_rounded,
-                    label: 'Video',
-                    color: const Color.fromARGB(255, 119, 22, 255),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _quickVideoNote();
-                    },
-                  ),
-                  _buildAddOption(
-                    icon: Icons.attach_file_rounded,
-                    label: 'Belge',
-                    color: const Color.fromARGB(255, 0, 128, 255),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _quickDocumentNote();
-                    },
-                  ),
-                  _buildAddOption(
-                    icon: Icons.location_on_rounded,
-                    label: 'Konum',
-                    color: Colors.green,
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _quickLocationNote();
-                    },
-                  ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  // YENİ: + Menüsü İçindeki Butonlar
   Widget _buildAddOption({
     required IconData icon,
     required String label,
@@ -2461,16 +2724,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // ── Sürükle-bırak ─────────────────────────────────────────────────────────
   Widget _buildReorderList() {
     return ReorderableListView.builder(
       primary: false,
       padding: EdgeInsets.fromLTRB(
         16,
-        MediaQuery.paddingOf(context).top +
-            16, // Yüzen üst bar kaldırıldığı için boşluk azaltıldı
+        MediaQuery.paddingOf(context).top + 16,
         16,
-        100, // Alt bar için boşluk
+        100,
       ),
       itemCount: _filteredNotes.length,
       buildDefaultDragHandles: false,
@@ -2563,7 +2824,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // ── Grid ──────────────────────────────────────────────────────────────────
   Widget _buildGridView() {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2594,7 +2854,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // ── List ──────────────────────────────────────────────────────────────────
   Widget _buildListView() {
     return ListView.builder(
       primary: false,
@@ -2612,7 +2871,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // ── Not Kartı ─────────────────────────────────────────────────────────────
+  // HATA DÜZELTİLDİ: Orijinal, hatasız haline döndürüldü
   Widget _buildNoteCard(Note note, {bool isCompact = false}) {
     return NoteCard(
       note: note,
@@ -2624,93 +2883,130 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  // ── Uzun basınca seçenekler ───────────────────────────────────────────────
   void _showNoteOptions(Note note) {
     showModalBottomSheet(
       context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Wrap(
-            children: [
-              ListTile(
-                leading: Icon(
-                  Icons.edit_outlined,
-                  color: Theme.of(context).colorScheme.primary,
+      builder: (ctx) => ClipRRect(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 15.0, sigmaY: 15.0),
+          child: Container(
+            color: Theme.of(context).cardColor.withValues(
+              alpha: GlassSettingsController.instance.sheetOpacity,
+            ),
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Wrap(
+                  children: [
+                    ListTile(
+                      leading: Icon(
+                        Icons.edit_outlined,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      title: const Text('Düzenle'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _editNote(note);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.copy_all_outlined),
+                      title: const Text('Notu kopyala'),
+                      subtitle: const Text('Başlığa “(Kopya)” eklenir'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _duplicateNote(note);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.ios_share_rounded),
+                      title: const Text('Notu paylaş'),
+                      subtitle: const Text('Başlık, metin, konum ve tüm medya'),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await NoteShareService.shareNote(context, note);
+                      },
+                    ),
+                    ListTile(
+                      leading: Icon(
+                        Icons.auto_awesome_rounded,
+                        color: Colors.amber.shade700,
+                      ),
+                      title: const Text('AI ile indeksle'),
+                      subtitle: Text(
+                        note.hasAiIndex
+                            ? 'Özet ve etiketleri yeniden üret'
+                            : 'Bu not için özet ve etiket üret',
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _reindexNote(note);
+                      },
+                    ),
+                    ListTile(
+                      leading: Icon(
+                        note.hasReminder
+                            ? Icons.alarm_on_rounded
+                            : Icons.alarm_add_rounded,
+                        color: Colors.amber.shade800,
+                      ),
+                      title: Text(
+                        note.hasReminder
+                            ? 'Alarm: ${DateFormat('d MMM HH:mm', 'tr_TR').format(note.reminderDateTime!)} (Değiştir / Kaldır)'
+                            : 'Alarm / Hatırlatıcı Kur',
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _quickSetAlarm(note);
+                      },
+                    ),
+                    ListTile(
+                      leading: Icon(
+                        note.isPinned
+                            ? Icons.push_pin_outlined
+                            : Icons.push_pin_rounded,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                      title: Text(
+                        note.isPinned ? 'Sabitlik Kaldır' : 'En Üste Sabitle',
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _togglePin(note);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.archive_outlined),
+                      title: const Text('Arşive kaldır'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _archiveNote(note);
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(
+                        Icons.delete_outline,
+                        color: Colors.redAccent,
+                      ),
+                      title: const Text(
+                        'Sil',
+                        style: TextStyle(color: Colors.redAccent),
+                      ),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _deleteNote(note);
+                      },
+                    ),
+                  ],
                 ),
-                title: const Text('Düzenle'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _editNote(note);
-                },
               ),
-              ListTile(
-                leading: const Icon(Icons.copy_all_outlined),
-                title: const Text('Notu kopyala'),
-                subtitle: const Text('Başlığa “(Kopya)” eklenir'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _duplicateNote(note);
-                },
-              ),
-              ListTile(
-                leading: Icon(
-                  note.hasReminder
-                      ? Icons.alarm_on_rounded
-                      : Icons.alarm_add_rounded,
-                  color: Colors.amber.shade800,
-                ),
-                title: Text(
-                  note.hasReminder
-                      ? 'Alarm: ${DateFormat('d MMM HH:mm', 'tr_TR').format(note.reminderDateTime!)} (Değiştir / Kaldır)'
-                      : 'Alarm / Hatırlatıcı Kur',
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _quickSetAlarm(note);
-                },
-              ),
-              ListTile(
-                leading: Icon(
-                  note.isPinned
-                      ? Icons.push_pin_outlined
-                      : Icons.push_pin_rounded,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-                title: Text(
-                  note.isPinned ? 'Sabitlik Kaldır' : 'En Üste Sabitle',
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _togglePin(note);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.archive_outlined),
-                title: const Text('Arşive kaldır'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _archiveNote(note);
-                },
-              ),
-              ListTile(
-                leading: const Icon(
-                  Icons.delete_outline,
-                  color: Colors.redAccent,
-                ),
-                title: const Text(
-                  'Sil',
-                  style: TextStyle(color: Colors.redAccent),
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _deleteNote(note);
-                },
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -2718,8 +3014,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
-/// GPS'ten mevcut konumu alırken gösterilen kısa bekleme diyaloğu.
-/// Başarılıysa [LocationItem], hata varsa [LocationServiceException] döndürür.
 class _LocationCaptureDialog extends StatefulWidget {
   const _LocationCaptureDialog();
 
@@ -2742,17 +3036,15 @@ class _LocationCaptureDialogState extends State<_LocationCaptureDialog> {
       if (mounted) Navigator.of(context).pop(error);
     } catch (error) {
       if (mounted) {
-        Navigator.of(context).pop(
-          LocationServiceException('Konum alınamadı: $error'),
-        );
+        Navigator.of(context)
+            .pop(LocationServiceException('Konum alınamadı: $error'));
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    return MatTransparentAlertDialog(
       content: const Row(
         children: [
           SizedBox(

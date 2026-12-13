@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/security_service.dart';
 import '../services/app_background_service.dart';
+import '../widgets/mat_transparent.dart';
 import '../widgets/note_file_image.dart';
 
 enum LockScreenMode { setup, unlock, changePin }
@@ -190,7 +191,7 @@ class _LockScreenState extends State<LockScreen> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => MatTransparentAlertDialog(
         title: Row(
           children: [
             Icon(

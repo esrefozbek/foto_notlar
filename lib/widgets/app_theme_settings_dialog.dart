@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_theme_controller.dart';
+import 'mat_transparent.dart';
 import 'word_color_picker_dialog.dart';
 
 class AppThemeSettingsDialog extends StatefulWidget {
@@ -43,7 +44,7 @@ class _AppThemeSettingsDialogState extends State<AppThemeSettingsDialog> {
   @override
   Widget build(BuildContext context) {
     final palette = _controller.palette;
-    return AlertDialog(
+    return MatTransparentAlertDialog(
       title: const Text('Uygulama renkleri'),
       content: SizedBox(
         width: 440,

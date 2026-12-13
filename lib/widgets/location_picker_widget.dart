@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import 'mat_transparent.dart';
+
 import 'package:flutter/services.dart';
 
 import '../models/note.dart';
@@ -104,9 +107,7 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
     // hız gibi zengin verileri de koru.
     final gps = _gpsLocation;
     final keepGpsData =
-        gps != null &&
-        gps.latitude == lat &&
-        gps.longitude == lng;
+        gps != null && gps.latitude == lat && gps.longitude == lng;
 
     Navigator.pop(
       context,
@@ -130,8 +131,7 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    return MatTransparentAlertDialog(
       title: const Row(
         children: [
           Icon(Icons.location_on_rounded, color: Colors.green),
@@ -173,9 +173,7 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
                         )
                       : const Icon(Icons.my_location_rounded, size: 20),
                   label: Text(
-                    _isLocating
-                        ? 'Konum alınıyor…'
-                        : 'Mevcut konumumu kullan',
+                    _isLocating ? 'Konum alınıyor…' : 'Mevcut konumumu kullan',
                     style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   style: FilledButton.styleFrom(
@@ -313,8 +311,8 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
                   );
                   if (lat == null || lng == null) {
                     setState(
-                      () => _error =
-                          'Haritada açmak için enlem ve boylam girin.',
+                      () =>
+                          _error = 'Haritada açmak için enlem ve boylam girin.',
                     );
                     return;
                   }
@@ -323,7 +321,8 @@ class _LocationPickerDialogState extends State<LocationPickerDialog> {
                   );
                   if (!opened && context.mounted) {
                     setState(
-                      () => _error = 'Harita açılamadı. Bağlantıyı kontrol edin.',
+                      () =>
+                          _error = 'Harita açılamadı. Bağlantıyı kontrol edin.',
                     );
                   }
                 },

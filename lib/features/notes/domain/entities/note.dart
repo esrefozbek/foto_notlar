@@ -393,6 +393,9 @@ class Note {
   String? aiAudioTranscript;
   List<String> aiKeywords;
 
+  /// Notu en son indeksleyen sağlayıcı (`gemini`, `openrouter`, `offline`).
+  String? aiEngine;
+
   Note({
     required this.id,
     required this.title,
@@ -429,6 +432,7 @@ class Note {
     this.aiVisualSummary,
     this.aiAudioTranscript,
     List<String>? aiKeywords,
+    this.aiEngine,
   }) : imagesFilePaths = imagesFilePaths ?? [],
        audios = audios ?? [],
        documents = documents ?? [],
@@ -524,6 +528,7 @@ class Note {
     'aiVisualSummary': aiVisualSummary,
     'aiAudioTranscript': aiAudioTranscript,
     'aiKeywords': aiKeywords,
+    'aiEngine': aiEngine,
   };
 
   factory Note.fromMap(Map<String, dynamic> map) {
@@ -629,6 +634,7 @@ class Note {
           : null,
       aiVisualSummary: map['aiVisualSummary'] as String?,
       aiAudioTranscript: map['aiAudioTranscript'] as String?,
+      aiEngine: map['aiEngine'] as String?,
       aiKeywords: map['aiKeywords'] != null
           ? List<String>.from(map['aiKeywords'])
           : [],

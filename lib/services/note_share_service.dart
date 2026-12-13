@@ -27,14 +27,13 @@ class NoteShareService {
   }) async {
     final trimmedText = text?.trim();
     if (paths.isEmpty && (trimmedText == null || trimmedText.isEmpty)) return;
+    final shareOrigin = _sharePositionOrigin(context);
 
     try {
       final files = <XFile>[];
       for (final path in paths) {
         try {
-          files.add(
-            await _xFileForPath(path, preferredName: names?[path]),
-          );
+          files.add(await _xFileForPath(path, preferredName: names?[path]));
         } catch (_) {
           // Eksik/okunamayan dosyayı atla; kalanlar paylaşılsın.
         }
@@ -44,7 +43,7 @@ class NoteShareService {
           files: files.isEmpty ? null : files,
           text: trimmedText,
           subject: subject ?? 'Foto Notlar',
-          sharePositionOrigin: _sharePositionOrigin(context),
+          sharePositionOrigin: shareOrigin,
         ),
       );
     } catch (_) {
@@ -54,10 +53,7 @@ class NoteShareService {
           ? trimmedText
           : paths
                 .map(
-                  (path) => fileNameForPath(
-                    path,
-                    preferredName: names?[path],
-                  ),
+                  (path) => fileNameForPath(path, preferredName: names?[path]),
                 )
                 .join('\n');
       await Clipboard.setData(ClipboardData(text: fallback));
@@ -166,8 +162,9 @@ class NoteShareService {
   static String fileNameForPath(String path, {String? preferredName}) {
     final normalized = path.replaceAll('\\', '/');
     final storedName = normalized.split('/').last.trim();
-    final fallback =
-        storedName.isEmpty || storedName.contains(':') ? 'dosya' : storedName;
+    final fallback = storedName.isEmpty || storedName.contains(':')
+        ? 'dosya'
+        : storedName;
     final preferred = preferredName?.trim();
     if (preferred == null || preferred.isEmpty) return fallback;
     final dot = fallback.lastIndexOf('.');
@@ -205,14 +202,12 @@ class NoteShareService {
       'avi': 'video/x-msvideo',
       'pdf': 'application/pdf',
       'doc': 'application/msword',
-      'docx':
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'xls': 'application/vnd.ms-excel',
       'xlsx':
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'ppt': 'application/vnd.ms-powerpoint',
-      'pptx':
-          'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
       'txt': 'text/plain',
       'csv': 'text/csv',
       'rtf': 'application/rtf',

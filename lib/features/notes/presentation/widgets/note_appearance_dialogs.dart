@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../widgets/mat_transparent.dart';
 import '../../../../widgets/note_file_image.dart';
 import '../../../../widgets/word_color_picker_dialog.dart';
 
@@ -15,7 +16,7 @@ Future<(double, double, int?)?> showNoteBottomBarSettingsDialog({
   return showDialog<(double, double, int?)>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setDialogState) => AlertDialog(
+      builder: (context, setDialogState) => MatTransparentAlertDialog(
         title: const Text('Bu notun alt çubuğu'),
         content: SizedBox(
           width: 360,
@@ -95,7 +96,7 @@ Future<(double, String, String)?> showNoteBackgroundAppearanceDialog({
   return showDialog<(double, String, String)>(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setDialogState) => AlertDialog(
+      builder: (context, setDialogState) => MatTransparentAlertDialog(
         title: const Text('Bu notun arka plan görünümü'),
         content: SizedBox(
           width: 380,

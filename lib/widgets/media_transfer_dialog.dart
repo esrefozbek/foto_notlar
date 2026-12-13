@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../models/note.dart';
 import '../services/note_storage.dart';
+import 'mat_transparent.dart';
 
 class MediaTransferResult {
   final Set<String> targetNoteIds;
@@ -90,8 +91,7 @@ class _MediaTransferDialogState extends State<MediaTransferDialog> {
               )
               .toList();
 
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    return MatTransparentAlertDialog(
       title: Row(
         children: [
           Icon(Icons.drive_file_move_outlined, color: colorScheme.primary),

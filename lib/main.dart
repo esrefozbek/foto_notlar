@@ -7,6 +7,7 @@ import 'screens/home_screen.dart';
 import 'screens/lock_screen.dart';
 import 'services/alarm_service.dart';
 import 'services/app_theme_controller.dart';
+import 'services/glass_settings_controller.dart';
 import 'services/note_storage.dart';
 import 'services/security_service.dart';
 
@@ -16,6 +17,7 @@ void main() async {
   await NoteStorage.initialize();
   await AlarmService.initialize();
   await AppThemeController.instance.load();
+  await GlassSettingsController.instance.load();
   runApp(const ProviderScope(child: PhotoNotesApp()));
 }
 
@@ -48,43 +50,62 @@ class PhotoNotesApp extends ConsumerWidget {
       outlineVariant: palette.border,
       error: const Color(0xFFB3261E),
     );
-    return MaterialApp(
-      title: 'Fotoğraflı Notlar',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: brightness,
-        colorScheme: scheme,
-        scaffoldBackgroundColor: palette.background,
-        canvasColor: palette.surface,
-        cardColor: palette.surface,
-        dividerColor: palette.border,
-        appBarTheme: AppBarTheme(
-          backgroundColor: palette.surface,
-          foregroundColor: palette.text,
-          elevation: 0,
-          scrolledUnderElevation: 1,
-          centerTitle: true,
-        ),
-        iconTheme: IconThemeData(color: palette.secondaryText),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: palette.surface,
-          labelStyle: TextStyle(color: palette.secondaryText),
-          hintStyle: TextStyle(color: palette.secondaryText),
-          border: OutlineInputBorder(
-            borderSide: BorderSide(color: palette.border),
+    return ListenableBuilder(
+      listenable: GlassSettingsController.instance,
+      builder: (context, _) => MaterialApp(
+        title: 'Fotoğraflı Notlar',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          useMaterial3: true,
+          brightness: brightness,
+          colorScheme: scheme,
+          scaffoldBackgroundColor: palette.background,
+          canvasColor: palette.surface,
+          cardColor: palette.surface,
+          dividerColor: palette.border,
+          dialogTheme: DialogThemeData(
+            backgroundColor: palette.surface.withValues(alpha: 0.85),
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(24),
+            ),
           ),
-          enabledBorder: OutlineInputBorder(
-            borderSide: BorderSide(color: palette.border),
+          popupMenuTheme: PopupMenuThemeData(
+            color: palette.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 3,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          appBarTheme: AppBarTheme(
+            backgroundColor: palette.surface,
+            foregroundColor: palette.text,
+            elevation: 0,
+            scrolledUnderElevation: 1,
+            centerTitle: true,
+          ),
+          iconTheme: IconThemeData(color: palette.secondaryText),
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: palette.surface,
+            labelStyle: TextStyle(color: palette.secondaryText),
+            hintStyle: TextStyle(color: palette.secondaryText),
+            border: OutlineInputBorder(
+              borderSide: BorderSide(color: palette.border),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderSide: BorderSide(color: palette.border),
+            ),
           ),
         ),
+        builder: (context, child) => DefaultTextStyle.merge(
+          style: TextStyle(color: palette.text),
+          child: child ?? const SizedBox.shrink(),
+        ),
+        home: const AuthGate(),
       ),
-      builder: (context, child) => DefaultTextStyle.merge(
-        style: TextStyle(color: palette.text),
-        child: child ?? const SizedBox.shrink(),
-      ),
-      home: const AuthGate(),
     );
   }
 }

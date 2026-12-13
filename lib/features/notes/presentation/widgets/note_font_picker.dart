@@ -1,6 +1,8 @@
 import 'package:google_fonts/google_fonts_lite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../widgets/mat_transparent.dart';
+
 const List<Map<String, String>> _featuredFontOptions = [
   {'key': 'default', 'label': 'Varsayılan', 'sample': 'Aa'},
   {'key': 'serif', 'label': 'Kitap / Serif', 'sample': 'Aa'},
@@ -100,109 +102,116 @@ Future<String?> showNoteFontPicker(BuildContext context, String initialFont) {
   return showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    elevation: 0,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSheetState) {
-        final query = searchController.text.trim().toLowerCase();
-        final options = noteFontOptions
-            .where((option) => option['label']!.toLowerCase().contains(query))
-            .toList();
-        return SafeArea(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              16,
-              16,
-              12 + MediaQuery.viewInsetsOf(ctx).bottom,
-            ),
-            child: SizedBox(
-              height: MediaQuery.sizeOf(ctx).height * 0.78,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Yazı tipi seç',
-                    style: Theme.of(ctx).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: searchController,
-                    onChanged: (_) => setSheetState(() {}),
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search),
-                      hintText: 'Fontlarda ara',
-                      border: OutlineInputBorder(),
-                      isDense: true,
+    builder: (ctx) => MatTransparentSheet(
+      radius: 20,
+      child: StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final query = searchController.text.trim().toLowerCase();
+          final options = noteFontOptions
+              .where((option) => option['label']!.toLowerCase().contains(query))
+              .toList();
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                12 + MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: SizedBox(
+                height: MediaQuery.sizeOf(ctx).height * 0.78,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Yazı tipi seç',
+                      style: Theme.of(ctx).textTheme.titleLarge,
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      'Örnek metin: Güzel bir gün, yeni bir not.',
-                      style: noteStyleForFont(
-                        temporaryFont,
-                        base: Theme.of(ctx).textTheme.titleMedium,
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: searchController,
+                      onChanged: (_) => setSheetState(() {}),
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Fontlarda ara',
+                        border: OutlineInputBorder(),
+                        isDense: true,
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Expanded(
-                    child: ListView.builder(
-                      itemCount: options.length,
-                      itemBuilder: (context, index) {
-                        final option = options[index];
-                        final key = option['key']!;
-                        final selected = temporaryFont == key;
-                        return ListTile(
-                          dense: true,
-                          title: Text(
-                            option['label']!,
-                            style: noteStyleForFont(
-                              key,
-                              base: Theme.of(context).textTheme.titleMedium,
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Theme.of(ctx)
+                            .colorScheme
+                            .surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        'Örnek metin: Güzel bir gün, yeni bir not.',
+                        style: noteStyleForFont(
+                          temporaryFont,
+                          base: Theme.of(ctx).textTheme.titleMedium,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: options.length,
+                        itemBuilder: (context, index) {
+                          final option = options[index];
+                          final key = option['key']!;
+                          final selected = temporaryFont == key;
+                          return ListTile(
+                            dense: true,
+                            title: Text(
+                              option['label']!,
+                              style: noteStyleForFont(
+                                key,
+                                base: Theme.of(context).textTheme.titleMedium,
+                              ),
                             ),
-                          ),
-                          trailing: selected
-                              ? Icon(
-                                  Icons.check_circle,
-                                  color: Theme.of(ctx).colorScheme.primary,
-                                )
-                              : null,
-                          onTap: () => setSheetState(() {
-                            temporaryFont = key;
-                          }),
-                        );
-                      },
+                            trailing: selected
+                                ? Icon(
+                                    Icons.check_circle,
+                                    color: Theme.of(ctx).colorScheme.primary,
+                                  )
+                                : null,
+                            onTap: () => setSheetState(() {
+                              temporaryFont = key;
+                            }),
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: const Text('Vazgeç'),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(ctx, temporaryFont),
-                        child: const Text('Uygula'),
-                      ),
-                    ],
-                  ),
-                ],
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: const Text('Vazgeç'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx, temporaryFont),
+                          child: const Text('Uygula'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     ),
   ).whenComplete(searchController.dispose);
 }

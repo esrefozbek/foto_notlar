@@ -1,6 +1,7 @@
 import 'package:google_fonts/google_fonts_lite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'mat_transparent.dart';
 import 'word_color_picker_dialog.dart';
 
 typedef SearchAppearanceChoice = ({String fontFamily, int? colorValue});
@@ -58,7 +59,7 @@ class _SearchAppearanceDialogState extends State<SearchAppearanceDialog> {
         ? Theme.of(context).colorScheme.onSurface
         : Color(_colorValue!);
     final families = _fontFamilies;
-    return AlertDialog(
+    return MatTransparentAlertDialog(
       title: const Text('Arama görünümü'),
       content: SizedBox(
         width: 420,

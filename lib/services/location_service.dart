@@ -63,10 +63,7 @@ class LocationService {
   static Future<bool> openInGoogleMaps(LocationItem location) async {
     final uri = location.googleMapsUri;
     try {
-      final opened = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (opened) return true;
     } catch (_) {
       // Web'de externalApplication desteklenmeyebilir; aşağıdaki

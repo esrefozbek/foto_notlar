@@ -23,7 +23,6 @@ TextStyle _noteFontStyle(String family, {required TextStyle base}) {
 }
 
 /// Not listesinde ve ızgara görünümünde kullanılan kart widget'ı.
-///
 class NoteCard extends StatelessWidget {
   const NoteCard({
     super.key,
@@ -146,6 +145,18 @@ class _CompactLayout extends StatelessWidget {
   Widget build(BuildContext context) {
     final sectionTitles = _extractSectionTitles(note);
     final hasContent = note.content.trim().isNotEmpty;
+    final hasBadges =
+        note.hasAudio ||
+        note.hasDocuments ||
+        note.hasVideos ||
+        note.hasLocation ||
+        note.hasReminder ||
+        note.hasAiIndex;
+    final hasKeywords = note.hasAiIndex && note.aiKeywords.isNotEmpty;
+    // Sabit yükseklikli (equalHeight) kompakt kartlarda tüm satırlar
+    // sığmadığı için yalnızca öncelikli bilgiler gösterilir.
+    final showSectionTitles = sectionTitles.isNotEmpty && !equalHeight;
+    final showKeywords = hasKeywords && !equalHeight;
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -157,16 +168,11 @@ class _CompactLayout extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _TitleRow(note: note, textColor: textColor),
-                if (note.hasAudio ||
-                    note.hasDocuments ||
-                    note.hasVideos ||
-                    note.hasLocation ||
-                    note.hasReminder ||
-                    note.hasAiIndex) ...[
+                if (hasBadges) ...[
                   const SizedBox(height: 4),
                   _BadgeRow(note: note, singleLine: equalHeight),
                 ],
-                if (sectionTitles.isNotEmpty) ...[
+                if (showSectionTitles) ...[
                   const SizedBox(height: 4),
                   _SectionTitlesLine(
                     titles: sectionTitles,
@@ -174,7 +180,11 @@ class _CompactLayout extends StatelessWidget {
                     fontFamily: note.fontFamily,
                   ),
                 ],
-                if (!equalHeight || sectionTitles.isEmpty) ...[
+
+                // SADECE ETİKETLER (TEK SATIR)
+                if (showKeywords) _AiInsightSection(note: note),
+
+                if (!equalHeight || (!showSectionTitles && !showKeywords)) ...[
                   const SizedBox(height: 4),
                   _MarkdownSnippet(
                     data: hasContent ? note.content : '',
@@ -187,6 +197,7 @@ class _CompactLayout extends StatelessWidget {
                     ),
                   ),
                 ],
+                const Spacer(),
                 const SizedBox(height: 6),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -234,6 +245,14 @@ class _GridLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sectionTitles = _extractSectionTitles(note);
+    final hasBadges =
+        note.hasAudio ||
+        note.hasDocuments ||
+        note.hasVideos ||
+        note.hasLocation ||
+        note.hasReminder ||
+        note.hasAiIndex;
+    final hasKeywords = note.hasAiIndex && note.aiKeywords.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -303,61 +322,138 @@ class _GridLayout extends StatelessWidget {
           flex: note.coverPath != null ? 3 : 5,
           child: Padding(
             padding: const EdgeInsets.all(12.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _TitleRow(
-                  note: note,
-                  textColor: textColor,
-                  hidePinWhenImagePresent: true,
-                ),
-                if (note.hasAudio ||
-                    note.hasDocuments ||
-                    note.hasVideos ||
-                    note.hasLocation ||
-                    note.hasReminder ||
-                    note.hasAiIndex) ...[
-                  const SizedBox(height: 3),
-                  _BadgeRow(note: note),
-                ],
-                if (sectionTitles.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  _SectionTitlesLine(
-                    titles: sectionTitles,
-                    textColor: textColor,
-                    fontFamily: note.fontFamily,
-                  ),
-                ],
-                const SizedBox(height: 4),
-                Expanded(
-                  child: _MarkdownSnippet(
-                    data: note.content,
-                    maxLines: note.coverPath != null ? 2 : 4,
-                    style: _noteFontStyle(
-                      note.fontFamily,
-                      base: TextStyle(fontSize: 13, color: secondaryTextColor),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            // Kart yüksekliği sabit olduğu için hangi satırların
+            // gösterileceği mevcut alana göre belirlenir (taşma önlenir).
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final tight = constraints.maxHeight < 140;
+                final veryTight = constraints.maxHeight < 90;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      DateFormat('d MMM yyyy', 'tr_TR').format(note.updatedAt),
-                      style: TextStyle(fontSize: 10, color: secondaryTextColor),
+                    _TitleRow(
+                      note: note,
+                      textColor: textColor,
+                      hidePinWhenImagePresent: true,
                     ),
-                    _ArchiveButton(
-                      secondaryTextColor: secondaryTextColor,
-                      onArchive: onArchive,
+                    if (hasBadges) ...[
+                      const SizedBox(height: 3),
+                      // Rozetler ızgarada tek satırda kaydırılır; böylece
+                      // kart yüksekliği sabit kalır ve taşma olmaz.
+                      _BadgeRow(note: note, singleLine: true),
+                    ],
+                    if (!tight && sectionTitles.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      _SectionTitlesLine(
+                        titles: sectionTitles,
+                        textColor: textColor,
+                        fontFamily: note.fontFamily,
+                      ),
+                    ],
+
+                    // SADECE ETİKETLER (TEK SATIR)
+                    if (!tight && hasKeywords) _AiInsightSection(note: note),
+
+                    if (!veryTight) ...[
+                      const SizedBox(height: 4),
+                      Expanded(
+                        child: _MarkdownSnippet(
+                          data: note.content,
+                          maxLines: note.coverPath != null
+                              ? (tight ? 1 : 2)
+                              : 4, // Eski ferah hali
+                          style: _noteFontStyle(
+                            note.fontFamily,
+                            base: TextStyle(
+                              fontSize: 13,
+                              color: secondaryTextColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ] else
+                      const Spacer(),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          DateFormat(
+                            'd MMM yyyy',
+                            'tr_TR',
+                          ).format(note.updatedAt),
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: secondaryTextColor,
+                          ),
+                        ),
+                        _ArchiveButton(
+                          secondaryTextColor: secondaryTextColor,
+                          onArchive: onArchive,
+                        ),
+                      ],
                     ),
                   ],
-                ),
-              ],
+                );
+              },
             ),
           ),
         ),
       ],
+    );
+  }
+}
+
+// ── YENİ EKLENEN: SADECE ETİKETLERİ GÖSTEREN KOMPAKT ALAN ──────────────────
+
+class _AiInsightSection extends StatelessWidget {
+  const _AiInsightSection({required this.note});
+
+  final Note note;
+
+  @override
+  Widget build(BuildContext context) {
+    final keywords = note.aiKeywords;
+    if (keywords.isEmpty) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+
+    return Container(
+      margin: const EdgeInsets.only(top: 4, bottom: 2),
+      height: 22, // Yükseklik sabit, kartı şişirmez
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: keywords
+              .map(
+                (kw) => Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: theme.colorScheme.primary.withValues(alpha: 0.2),
+                      ),
+                    ),
+                    child: Text(
+                      kw,
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                        color: theme.colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+      ),
     );
   }
 }

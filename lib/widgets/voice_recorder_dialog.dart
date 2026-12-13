@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import 'mat_transparent.dart';
+
 class VoiceRecordingResult {
   final String? filePath;
   final Uint8List? bytes;
@@ -145,8 +147,9 @@ class _VoiceRecorderDialogState extends State<VoiceRecorderDialog>
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: Padding(
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: MatGlassPanel(
         padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 28.0),
         child: Column(
           mainAxisSize: MainAxisSize.min,

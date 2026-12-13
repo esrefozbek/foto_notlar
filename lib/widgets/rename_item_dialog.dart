@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'mat_transparent.dart';
+
 /// Shows a dialog to rename a media item and returns the trimmed new name, or null if canceled.
 Future<String?> showRenameItemDialog({
   required BuildContext context,
@@ -54,7 +56,7 @@ class _RenameItemDialogState extends State<_RenameItemDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    return MatTransparentAlertDialog(
       title: Text(widget.title),
       content: TextField(
         controller: _controller,

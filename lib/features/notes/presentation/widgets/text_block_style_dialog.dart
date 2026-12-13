@@ -1,6 +1,7 @@
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart' as markdown;
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../widgets/mat_transparent.dart';
 import '../../../../widgets/word_color_picker_dialog.dart';
 import '../../domain/entities/note.dart';
 import 'note_font_picker.dart';
@@ -34,7 +35,7 @@ class _TextBlockStyleDialogState extends State<TextBlockStyleDialog> {
   );
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => MatTransparentAlertDialog(
     title: const Text('Metin görünümü'),
     content: SizedBox(
       width: 380,
