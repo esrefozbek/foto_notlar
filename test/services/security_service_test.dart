@@ -86,10 +86,41 @@ void main() {
     },
   );
 
-  test('otomatik kilit yalnızca desteklenen gecikmeleri kabul eder', () async {
-    await expectLater(
-      SecurityService.setAutoLockDelayMinutes(2),
-      throwsArgumentError,
+  test(
+    'otomatik kilit 0 ile üst sınır arasındaki her tam dakikayı kabul eder',
+    () async {
+      await SecurityService.setAutoLockDelayMinutes(0);
+      expect(await SecurityService.getAutoLockDelayMinutes(), 0);
+
+      await SecurityService.setAutoLockDelayMinutes(37);
+      expect(await SecurityService.getAutoLockDelayMinutes(), 37);
+
+      await SecurityService.setAutoLockDelayMinutes(1440);
+      expect(await SecurityService.getAutoLockDelayMinutes(), 1440);
+    },
+  );
+
+  test(
+    'otomatik kilit süre sınırlarının dışındaki değerleri reddeder',
+    () async {
+      await expectLater(
+        SecurityService.setAutoLockDelayMinutes(-1),
+        throwsArgumentError,
+      );
+      await expectLater(
+        SecurityService.setAutoLockDelayMinutes(1441),
+        throwsArgumentError,
+      );
+    },
+  );
+
+  test('bozuk kayıtlı süre varsayılan 1 dakikaya düzeltilir', () async {
+    SharedPreferences.setMockInitialValues({'auto_lock_delay_minutes': 1441});
+
+    expect(await SecurityService.getAutoLockDelayMinutes(), 1);
+    expect(
+      (await SharedPreferences.getInstance()).getInt('auto_lock_delay_minutes'),
+      1,
     );
   });
 }

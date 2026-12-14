@@ -55,10 +55,24 @@ class _SearchAppearanceDialogState extends State<SearchAppearanceDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     final color = _colorValue == null
-        ? Theme.of(context).colorScheme.onSurface
+        ? colorScheme.onSurface
         : Color(_colorValue!);
     final families = _fontFamilies;
+    final glassBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(
+        color: colorScheme.outlineVariant.withValues(alpha: 0.42),
+      ),
+    );
+    final focusedGlassBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(
+        color: colorScheme.primary.withValues(alpha: 0.78),
+        width: 1.4,
+      ),
+    );
     return MatTransparentAlertDialog(
       title: const Text('Arama görünümü'),
       content: SizedBox(
@@ -105,11 +119,19 @@ class _SearchAppearanceDialogState extends State<SearchAppearanceDialog> {
             TextField(
               controller: _searchController,
               onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 prefixIcon: Icon(Icons.search_rounded),
                 hintText: 'Fontlarda ara',
                 isDense: true,
-                border: OutlineInputBorder(),
+                filled: true,
+                fillColor: colorScheme.surface.withValues(alpha: 0.28),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                border: glassBorder,
+                enabledBorder: glassBorder,
+                focusedBorder: focusedGlassBorder,
               ),
             ),
             const SizedBox(height: 6),

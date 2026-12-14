@@ -144,8 +144,8 @@ class HomeDrawer extends StatelessWidget {
                     ),
                     ListTile(
                       leading: const Icon(Icons.analytics_outlined),
-                      title: const Text('İndekslenmiş Kelimeler'),
-                      subtitle: const Text('Yapay zekanın çıkardığı etiketler'),
+                      title: const Text('AI Bilgi Haritası'),
+                      subtitle: const Text('Notlara ait anahtar kelimeler ve ek analizleri'),
                       onTap: () => _selectAndClose(context, onOpenAiIndex),
                     ),
                     const Divider(height: 12),

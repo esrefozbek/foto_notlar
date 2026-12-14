@@ -2,8 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/security_service.dart';
 import '../services/app_background_service.dart';
+import '../widgets/app_background_image_layer.dart';
 import '../widgets/mat_transparent.dart';
-import '../widgets/note_file_image.dart';
 
 enum LockScreenMode { setup, unlock, changePin }
 
@@ -35,9 +35,8 @@ class _LockScreenState extends State<LockScreen> {
   bool _isBiometricsAvailable = false;
   bool _isBiometricsEnabled = false;
   String? _appBackgroundImagePath;
-  double _backgroundOpacity = 0.18;
-  String _backgroundFit = 'cover';
-  String _backgroundAlignment = 'center';
+  BackgroundDisplaySettings _backgroundSettings =
+      const BackgroundDisplaySettings();
 
   @override
   void initState() {
@@ -54,9 +53,7 @@ class _LockScreenState extends State<LockScreen> {
     if (mounted) {
       setState(() {
         _appBackgroundImagePath = path;
-        _backgroundOpacity = settings.opacity;
-        _backgroundFit = settings.fit;
-        _backgroundAlignment = settings.alignment;
+        _backgroundSettings = settings;
       });
     }
   }
@@ -280,21 +277,9 @@ class _LockScreenState extends State<LockScreen> {
       children: [
         ColoredBox(color: backgroundColor),
         if (backgroundPath != null)
-          Opacity(
-            opacity: _backgroundOpacity,
-            child: NoteFileImage(
-              path: backgroundPath,
-              fit: switch (_backgroundFit) {
-                'contain' => BoxFit.contain,
-                'fill' => BoxFit.fill,
-                _ => BoxFit.cover,
-              },
-              alignment: switch (_backgroundAlignment) {
-                'top' => Alignment.topCenter,
-                'bottom' => Alignment.bottomCenter,
-                _ => Alignment.center,
-              },
-            ),
+          AppBackgroundImageLayer(
+            path: backgroundPath,
+            settings: _backgroundSettings,
           ),
         Scaffold(
           backgroundColor: backgroundPath == null

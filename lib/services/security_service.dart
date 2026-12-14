@@ -14,6 +14,8 @@ class SecurityService {
   static const String _securitySetupCompletedKey = 'security_setup_completed';
   static const String _autoLockEnabledKey = 'auto_lock_enabled';
   static const String _autoLockDelayMinutesKey = 'auto_lock_delay_minutes';
+  static const int maxAutoLockDelayMinutes = 1440;
+  static const int defaultAutoLockDelayMinutes = 1;
 
   /// Kayıtlı PIN özetlerinin biçim imzası.
   ///
@@ -155,12 +157,21 @@ class SecurityService {
   /// Arka planda kalma süresi dakikada; 0 değeri hemen kilitle anlamına gelir.
   static Future<int> getAutoLockDelayMinutes() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_autoLockDelayMinutesKey) ?? 1;
+    final minutes =
+        prefs.getInt(_autoLockDelayMinutesKey) ?? defaultAutoLockDelayMinutes;
+    if (minutes >= 0 && minutes <= maxAutoLockDelayMinutes) return minutes;
+
+    await prefs.setInt(_autoLockDelayMinutesKey, defaultAutoLockDelayMinutes);
+    return defaultAutoLockDelayMinutes;
   }
 
   static Future<void> setAutoLockDelayMinutes(int minutes) async {
-    if (minutes != 0 && minutes != 1 && minutes != 5 && minutes != 15) {
-      throw ArgumentError.value(minutes, 'minutes', 'Desteklenmeyen süre');
+    if (minutes < 0 || minutes > maxAutoLockDelayMinutes) {
+      throw ArgumentError.value(
+        minutes,
+        'minutes',
+        '0 ile $maxAutoLockDelayMinutes dakika arasında olmalı',
+      );
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_autoLockDelayMinutesKey, minutes);

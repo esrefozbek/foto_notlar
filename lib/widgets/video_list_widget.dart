@@ -12,6 +12,7 @@ import '../models/note.dart';
 import 'note_file_image.dart';
 import 'rename_item_dialog.dart';
 import 'selection_indicator.dart';
+import 'ai_indexed_badge.dart';
 
 class VideoListWidget extends StatelessWidget {
   final List<VideoItem> videos;
@@ -25,6 +26,9 @@ class VideoListWidget extends StatelessWidget {
   final Set<String> selectedIds;
   final ValueChanged<int>? onItemLongPress;
   final ValueChanged<int>? onSelectionTap;
+  final ValueChanged<int>? onAiAction;
+  final ValueChanged<int>? onAiReanalyze;
+  final Set<String> aiIndexedIds;
 
   const VideoListWidget({
     super.key,
@@ -39,6 +43,9 @@ class VideoListWidget extends StatelessWidget {
     this.selectedIds = const {},
     this.onItemLongPress,
     this.onSelectionTap,
+    this.onAiAction,
+    this.onAiReanalyze,
+    this.aiIndexedIds = const {},
   });
 
   Future<void> _showRenameDialog(BuildContext context, int index) async {
@@ -228,7 +235,9 @@ class VideoListWidget extends StatelessWidget {
                                   size: 28,
                                 ),
                               ),
-                          ],
+                                                          if (aiIndexedIds.contains(video.id))
+                                  const Positioned(top: 4, right: 4, child: AiIndexedBadge(compact: true)),
+],
                         ),
                       ),
                     ),
@@ -316,6 +325,10 @@ class VideoListWidget extends StatelessWidget {
                             onTransfer?.call(index);
                           } else if (val == 'share') {
                             onShare?.call(index);
+                          } else if (val == 'ai') {
+                            onAiAction?.call(index);
+                          } else if (val == 'ai_reanalyze') {
+                            onAiReanalyze?.call(index);
                           } else if (val == 'thumbnail') {
                             onGenerateThumbnail?.call(index);
                           } else if (val == 'delete') {
@@ -395,7 +408,38 @@ class VideoListWidget extends StatelessWidget {
                                 ],
                               ),
                             ),
-                          const PopupMenuItem(
+                          if (onAiAction != null)
+                            PopupMenuItem(
+                              value: 'ai',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    aiIndexedIds.contains(video.id)
+                                        ? Icons.auto_awesome
+                                        : Icons.auto_awesome_outlined,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    aiIndexedIds.contains(video.id)
+                                        ? 'AI sonucunu göster'
+                                        : 'AI ile incele',
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (onAiReanalyze != null && aiIndexedIds.contains(video.id))
+                            const PopupMenuItem(
+                              value: 'ai_reanalyze',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.refresh_rounded, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('AI ile yeniden incele'),
+                                ],
+                              ),
+                            ),
+                            const PopupMenuItem(
                             value: 'delete',
                             child: Row(
                               children: [

@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../services/ai_prompt_library.dart';
 import '../services/ai_service.dart';
 import '../services/note_storage.dart';
+import 'ai_prompt_library_dialog.dart';
 import 'mat_transparent.dart';
 
 /// Yapay zeka ayarları penceresi.
@@ -24,7 +26,6 @@ enum _AiConnectionStatus { unknown, ready, quota, error, noKey }
 
 class _AiSettingsDialogState extends State<AiSettingsDialog> {
   final TextEditingController _apiKeyController = TextEditingController();
-  final TextEditingController _customPromptController = TextEditingController();
   final TextEditingController _modelController = TextEditingController();
   final TextEditingController _folderController = TextEditingController();
 
@@ -38,6 +39,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   bool _isTesting = false;
 
   bool _isLoading = true;
+  List<AiPromptTemplate> _prompts = const [];
   bool _isIndexing = false;
   int _indexedCount = 0;
   int _totalToIndex = 0;
@@ -55,7 +57,6 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   @override
   void dispose() {
     _apiKeyController.dispose();
-    _customPromptController.dispose();
     _modelController.dispose();
     _folderController.dispose();
     super.dispose();
@@ -63,7 +64,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
 
   Future<void> _loadAll() async {
     final providerId = await AiService.getProviderId();
-    final prompt = await AiService.getCustomPrompt();
+    final prompts = await AiPromptLibrary.load();
     final keywordCount = await AiService.getKeywordCount();
     final key = await AiService.getApiKey(providerId: providerId);
     final model = await AiService.getModelId(providerId: providerId);
@@ -73,7 +74,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     setState(() {
       _providerId = providerId;
       _apiKeyController.text = key ?? '';
-      _customPromptController.text = prompt ?? '';
+      _prompts = prompts;
       _keywordCount = keywordCount;
       _selectedModel = model;
       _modelController.text = model;
@@ -213,14 +214,13 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   }
 
   // ── Prompt ve etiket sayısı ─────────────────────────────────────────────
-  Future<void> _saveCustomPrompt() async {
-    final prompt = _customPromptController.text.trim();
-    if (prompt.isEmpty) {
-      await AiService.removeCustomPrompt();
-    } else {
-      await AiService.setCustomPrompt(prompt);
-    }
-    _showSnack('Özel prompt kaydedildi! ✨');
+  Future<void> _openPromptLibrary() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => const AiPromptLibraryDialog(),
+    );
+    final prompts = await AiPromptLibrary.load();
+    if (mounted) setState(() => _prompts = prompts);
   }
 
   Future<void> _saveKeywordCount(int count) async {
@@ -332,83 +332,116 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isWide = MediaQuery.sizeOf(context).width >= 900;
-
-    return MatTransparentAlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      scrollable: true,
-      title: Row(
-        children: [
-          Icon(Icons.auto_awesome, color: theme.colorScheme.primary, size: 22),
-          const SizedBox(width: 10),
-          const Expanded(child: Text('Yapay Zeka Motoru')),
-        ],
+    final colorScheme = theme.colorScheme;
+    final glassBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(
+        color: colorScheme.outlineVariant.withValues(alpha: 0.42),
       ),
-      content: SizedBox(
-        width: isWide ? 760 : 460,
-        child: _isLoading
-            ? const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      _buildStatusChip(),
-                      const Spacer(),
-                      Flexible(
-                        child: Text(
-                          '${_preset.label} • ${_preset.kind == AiProviderKind.gemini ? 'çoklu ortam' : 'metin + görsel'}',
-                          textAlign: TextAlign.end,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  if (isWide)
+    );
+    final focusedGlassBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(
+        color: colorScheme.primary.withValues(alpha: 0.78),
+        width: 1.4,
+      ),
+    );
+
+    return Theme(
+      data: theme.copyWith(
+        inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+          filled: true,
+          fillColor: colorScheme.surface.withValues(alpha: 0.28),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 12,
+          ),
+          border: glassBorder,
+          enabledBorder: glassBorder,
+          focusedBorder: focusedGlassBorder,
+        ),
+      ),
+      child: MatTransparentAlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        scrollable: true,
+        title: Row(
+          children: [
+            Icon(
+              Icons.auto_awesome,
+              color: theme.colorScheme.primary,
+              size: 22,
+            ),
+            const SizedBox(width: 10),
+            const Expanded(child: Text('Yapay Zeka Motoru')),
+          ],
+        ),
+        content: SizedBox(
+          width: isWide ? 760 : 460,
+          child: _isLoading
+              ? const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(child: _buildConnectionSection()),
-                        const SizedBox(width: 24),
-                        Expanded(
-                          child: Column(
-                            children: [
-                              _buildAnalysisSection(),
-                              const _AiSectionDivider(),
-                              _buildIndexSection(),
-                              const _AiSectionDivider(),
-                              _buildOfflineSection(),
-                            ],
+                        _buildStatusChip(),
+                        const Spacer(),
+                        Flexible(
+                          child: Text(
+                            '${_preset.label} • ${_preset.kind == AiProviderKind.gemini ? 'çoklu ortam' : 'metin + görsel'}',
+                            textAlign: TextAlign.end,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
                           ),
                         ),
                       ],
-                    )
-                  else ...[
-                    _buildConnectionSection(),
-                    const _AiSectionDivider(),
-                    _buildAnalysisSection(),
-                    const _AiSectionDivider(),
-                    _buildIndexSection(),
-                    const _AiSectionDivider(),
-                    _buildOfflineSection(),
+                    ),
+                    const SizedBox(height: 16),
+                    if (isWide)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: _buildConnectionSection()),
+                          const SizedBox(width: 24),
+                          Expanded(
+                            child: Column(
+                              children: [
+                                _buildAnalysisSection(),
+                                const _AiSectionDivider(),
+                                _buildIndexSection(),
+                                const _AiSectionDivider(),
+                                _buildOfflineSection(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    else ...[
+                      _buildConnectionSection(),
+                      const _AiSectionDivider(),
+                      _buildAnalysisSection(),
+                      const _AiSectionDivider(),
+                      _buildIndexSection(),
+                      const _AiSectionDivider(),
+                      _buildOfflineSection(),
+                    ],
                   ],
-                ],
-              ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, _notesWereUpdated),
-          child: const Text('Kapat'),
+                ),
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, _notesWereUpdated),
+            child: const Text('Kapat'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -640,18 +673,18 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
     return _AiSettingsSection(
       icon: Icons.tune_rounded,
       title: 'Analiz ayarları',
-      subtitle: 'Özel komut ve etiket sayısı',
+      subtitle: 'Etkin prompt ve analiz etiketleri',
       children: [
-        TextField(
-          controller: _customPromptController,
-          maxLines: 3,
-          style: const TextStyle(fontSize: 12),
-          decoration: InputDecoration(
-            hintText: 'Örn: Sadece belgedeki tarihleri ve tutarları bul...',
-            hintStyle: const TextStyle(fontSize: 11),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: _openPromptLibrary,
+            icon: const Icon(Icons.library_books_rounded, size: 17),
+            label: const Text('Prompt kütüphanesini yönet'),
           ),
         ),
+        const SizedBox(height: 8),
+        _buildActivePromptPreview(theme),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -670,15 +703,6 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                 color: theme.colorScheme.primary,
               ),
             ),
-            const Spacer(),
-            TextButton.icon(
-              icon: const Icon(Icons.save_rounded, size: 16),
-              label: const Text(
-                'Promptu kaydet',
-                style: TextStyle(fontSize: 12),
-              ),
-              onPressed: _saveCustomPrompt,
-            ),
           ],
         ),
         Slider(
@@ -693,6 +717,106 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
       ],
     );
   }
+
+  Widget _buildActivePromptPreview(ThemeData theme) {
+    final enabledPrompts = _prompts.where((prompt) => prompt.enabled).toList();
+    AiPromptTemplate? activePrompt;
+    for (final prompt in enabledPrompts) {
+      if (activePrompt == null ||
+          (prompt.category == AiPromptCategory.all &&
+              activePrompt.category != AiPromptCategory.all)) {
+        activePrompt = prompt;
+      }
+    }
+
+    final promptToShow = activePrompt;
+    final colors = theme.colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerHighest.withValues(alpha: 0.34),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colors.outlineVariant.withValues(alpha: 0.4)),
+      ),
+      child: promptToShow == null
+          ? Text(
+              'Etkin prompt yok. Kütüphaneden bir prompt ekleyin veya etkinleştirin.',
+              style: TextStyle(
+                fontSize: 11,
+                color: colors.onSurfaceVariant.withValues(alpha: 0.82),
+              ),
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 16,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        promptToShow.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      _promptCategoryLabel(promptToShow.category),
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: colors.primary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  promptToShow.content
+                      .trim()
+                      .replaceAll('{keywordCount}', '$_keywordCount'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.3,
+                    color: colors.onSurfaceVariant.withValues(alpha: 0.78),
+                  ),
+                ),
+                if (enabledPrompts.length > 1) ...[
+                  const SizedBox(height: 5),
+                  Text(
+                    '+ ${enabledPrompts.length - 1} etkin prompt daha; içerik türüne göre uygulanır',
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: colors.onSurfaceVariant.withValues(alpha: 0.7),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+    );
+  }
+
+  String _promptCategoryLabel(AiPromptCategory category) => switch (category) {
+    AiPromptCategory.all => 'Tüm içerikler',
+    AiPromptCategory.photo => 'Fotoğraf',
+    AiPromptCategory.video => 'Video',
+    AiPromptCategory.pdf => 'PDF',
+    AiPromptCategory.audio => 'Ses',
+    AiPromptCategory.textDocument => 'Metin belgesi',
+  };
 
   Widget _buildIndexSection() {
     final theme = Theme.of(context);
@@ -850,13 +974,21 @@ class _AiSettingsSection extends StatelessWidget {
       children: [
         Row(
           children: [
-            Icon(icon, size: 18, color: theme.colorScheme.primary),
-            const SizedBox(width: 8),
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, size: 17, color: theme.colorScheme.primary),
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 title,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: FontWeight.bold,
                   color: theme.colorScheme.onSurface,
                 ),
@@ -865,7 +997,7 @@ class _AiSettingsSection extends StatelessWidget {
           ],
         ),
         Padding(
-          padding: const EdgeInsets.only(left: 26, top: 2),
+          padding: const EdgeInsets.only(left: 40, top: 2),
           child: Text(
             subtitle,
             style: TextStyle(

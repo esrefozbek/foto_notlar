@@ -165,6 +165,64 @@ class NoteFileStorage {
     return File(path).readAsBytes();
   }
 
+  /// Copies a managed attachment under a user-selected filename while
+  /// preserving its existing extension and leaving the source untouched.
+  static Future<String> copyAttachmentWithName(
+    String path,
+    String requestedName,
+  ) async {
+    final normalizedPath = path.replaceAll('\\', '/');
+    final sourceName = normalizedPath.split('/').last;
+    final extensionIndex = sourceName.lastIndexOf('.');
+    final extension = extensionIndex > 0
+        ? sourceName.substring(extensionIndex)
+        : '';
+    var baseName = requestedName.trim();
+    if (extension.isNotEmpty &&
+        baseName.toLowerCase().endsWith(extension.toLowerCase())) {
+      baseName = baseName.substring(0, baseName.length - extension.length);
+    }
+    baseName = _safeFileName(baseName);
+    if (baseName.isEmpty) {
+      throw ArgumentError.value(requestedName, 'requestedName');
+    }
+    final targetName = '$baseName$extension';
+
+    if (path.startsWith(_webFilePrefix)) {
+      final directoryEnd = path.lastIndexOf('/');
+      final targetPath = '${path.substring(0, directoryEnd + 1)}$targetName';
+      if (targetPath == path) return path;
+      try {
+        await indexed_db.readBytes(targetPath);
+        throw FileSystemException(
+          'Bu adla başka bir ek zaten var.',
+          targetPath,
+        );
+      } on StateError {
+        // The target key is unused; continue with a copy.
+      }
+      await indexed_db.writeBytes(targetPath, await indexed_db.readBytes(path));
+      return targetPath;
+    }
+
+    final source = File(path);
+    if (!await source.exists()) {
+      throw FileSystemException('Ek dosyası bulunamadı.', path);
+    }
+    final target = File(
+      '${source.parent.path}${Platform.pathSeparator}$targetName',
+    );
+    if (target.path == source.path) return path;
+    if (await target.exists()) {
+      throw FileSystemException(
+        'Bu adla başka bir ek zaten var.',
+        target.path,
+      );
+    }
+    await source.copy(target.path);
+    return target.path;
+  }
+
   static Future<int> fileSize(String path) async {
     final cached = _fingerprintCache[path];
     if (cached != null) {
@@ -391,6 +449,20 @@ class NoteFileStorage {
 
   static String _safeId(String value) =>
       sha256.convert(utf8.encode(value)).toString();
+
+  static String _safeFileName(String value) {
+    var safe = value
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+        .trim()
+        .replaceAll(RegExp(r'[. ]+$'), '');
+    if (RegExp(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])$',
+            caseSensitive: false)
+        .hasMatch(safe)) {
+      safe = '_$safe';
+    }
+    if (safe.length > 120) safe = safe.substring(0, 120).trim();
+    return safe;
+  }
 
   static String _extension(String extension, String fallback) {
     final sanitized = extension.toLowerCase().replaceAll(

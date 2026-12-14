@@ -621,6 +621,10 @@ class NotesBackupService {
       );
     }
     final cover = map['coverThumbnailPath'] as String?;
+    final backgroundImage = map['backgroundImagePath'] as String?;
+    if (backgroundImage != null) {
+      map['backgroundImagePath'] = portablePath(backgroundImage);
+    }
     if (cover != null) map['coverThumbnailPath'] = portablePath(cover);
     return map;
   }
@@ -638,6 +642,9 @@ class NotesBackupService {
     }
 
     note.contentFilePath = '';
+    if (note.backgroundImagePath != null) {
+      note.backgroundImagePath = localPath(note.backgroundImagePath!);
+    }
     note.imagesFilePaths = note.imagesFilePaths.map(localPath).toList();
     for (final audio in note.audios) {
       audio.filePath = localPath(audio.filePath);
@@ -660,6 +667,8 @@ class NotesBackupService {
       paths.addAll(note.imagesFilePaths.where((path) => path.isNotEmpty));
       final cover = note.coverThumbnailPath;
       if (cover != null && cover.isNotEmpty) paths.add(cover);
+      final background = note.backgroundImagePath;
+      if (background != null && background.isNotEmpty) paths.add(background);
       paths.addAll(
         note.audios
             .map((item) => item.filePath)
@@ -700,6 +709,9 @@ class NotesBackupService {
 
     for (final path in note.imagesFilePaths) {
       addPath(path);
+    }
+    if (note.backgroundImagePath != null) {
+      addPath(note.backgroundImagePath!);
     }
     for (final audio in note.audios) {
       addPath(audio.filePath);

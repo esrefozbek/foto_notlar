@@ -19,6 +19,9 @@ import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
 import '../../../../services/note_storage.dart';
 import '../../../../widgets/ai_settings_dialog.dart';
+import '../../../../widgets/ai_item_analysis_dialog.dart';
+import '../../../../widgets/ai_indexed_badge.dart';
+import '../../../../widgets/rename_item_dialog.dart';
 import '../../../../widgets/audio_list_widget.dart';
 import '../../../../widgets/document_list_widget.dart';
 import '../../../../widgets/media_transfer_dialog.dart';
@@ -147,6 +150,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   late bool _isPinned;
 
   final List<String> _imagesFilePaths = [];
+  final Map<String, String> _imageDisplayNames = {};
   final List<AudioItem> _audios = [];
   final List<DocumentItem> _documents = [];
   final List<VideoItem> _videos = [];
@@ -180,6 +184,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   String? _aiVisualSummary;
   String? _aiAudioTranscript;
   List<String> _aiKeywords = [];
+  final Map<String, AiItemAnalysis> _aiItemAnalyses = {};
+  final Set<String> _aiItemsInProgress = {};
   late List<ChangeLogEntry> _changeLogs;
 
   // ── Değişiklik tespiti için orijinal değerler ──
@@ -191,6 +197,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   late double _originalTextSectionsHeaderFontSize;
   late String _originalFont;
   late List<String> _originalImagesFilePaths;
+  late Map<String, String> _originalImageDisplayNames;
   late List<({String id, String name})> _originalAudioRefs;
   late List<({String id, String name})> _originalDocRefs;
   late List<({String id, String name})> _originalVideoRefs;
@@ -227,6 +234,16 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     if (_imagesFilePaths.length != _originalImagesFilePaths.length) return true;
     for (int i = 0; i < _imagesFilePaths.length; i++) {
       if (_imagesFilePaths[i] != _originalImagesFilePaths[i]) return true;
+    }
+    return false;
+  }
+
+  bool _imageDisplayNamesChanged() {
+    if (_imageDisplayNames.length != _originalImageDisplayNames.length) {
+      return true;
+    }
+    for (final entry in _imageDisplayNames.entries) {
+      if (_originalImageDisplayNames[entry.key] != entry.value) return true;
     }
     return false;
   }
@@ -397,6 +414,156 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     ..._documents.map((document) => document.filePath),
     ..._videos.map((video) => video.filePath),
   }..remove('');
+
+  Map<String, AiItemAnalysis> get _currentAiItemAnalyses =>
+      Map.fromEntries(
+        _aiItemAnalyses.entries.where((entry) {
+          final analysis = entry.value;
+          return switch (analysis.itemType) {
+            'image' => _imagesFilePaths.contains(analysis.itemId),
+            'audio' => _audios.any((item) => item.id == analysis.itemId),
+            'document' =>
+              _documents.any((item) => item.id == analysis.itemId),
+            'video' => _videos.any((item) => item.id == analysis.itemId),
+            'group' => analysis.members.isNotEmpty &&
+                analysis.members.every(
+                  (member) => _isCurrentItemAttached(
+                    member.itemType,
+                    member.itemId,
+                  ),
+                ),
+            _ => false,
+          };
+        }),
+      );
+
+  String? _aiShareTextForItem(
+    String itemType,
+    String itemId,
+    String itemName,
+  ) {
+    final analyses = _currentAiItemAnalyses.values;
+    AiItemAnalysis? selected;
+    for (final analysis in analyses) {
+      if (analysis.itemType == itemType && analysis.itemId == itemId) {
+        selected = analysis;
+        break;
+      }
+    }
+    if (selected == null) {
+      for (final analysis in analyses) {
+        if (analysis.itemType == 'group' &&
+            analysis.members.any(
+              (member) =>
+                  member.itemType == itemType && member.itemId == itemId,
+            )) {
+          selected = analysis;
+          break;
+        }
+      }
+    }
+    final summary = selected?.summary.trim();
+    if (summary == null || summary.isEmpty) return null;
+    final heading = selected!.itemType == 'group'
+        ? 'AI grup yorumu'
+        : 'AI yorumu';
+    return '$itemName\n\n$heading:\n$summary';
+  }
+
+  void _replaceAiItemName(
+    String itemType,
+    String itemId,
+    String oldName,
+    String newName, {
+    String? newItemId,
+  }
+  ) {
+    final oldNames = <String>{if (oldName.isNotEmpty) oldName};
+    for (final analysis in _aiItemAnalyses.values) {
+      if (analysis.itemType == itemType && analysis.itemId == itemId) {
+        oldNames.add(analysis.itemName);
+      }
+      for (final member in analysis.members) {
+        if (member.itemType == itemType && member.itemId == itemId) {
+          oldNames.add(member.itemName);
+        }
+      }
+    }
+    String replace(String value) {
+      var updated = value;
+      for (final name in oldNames) {
+        if (name.isNotEmpty && name != newName) {
+          updated = updated.replaceAll(name, newName);
+        }
+      }
+      return updated;
+    }
+
+    _aiVisualSummary = _aiVisualSummary == null
+        ? null
+        : replace(_aiVisualSummary!);
+    _aiAudioTranscript = _aiAudioTranscript == null
+        ? null
+        : replace(_aiAudioTranscript!);
+    _aiKeywords = _aiKeywords.map(replace).toList();
+
+    final updatedAnalyses = <String, AiItemAnalysis>{};
+    for (final entry in _aiItemAnalyses.entries) {
+      final analysis = entry.value;
+      final isTarget =
+          analysis.itemType == itemType && analysis.itemId == itemId;
+      final members = analysis.members.map((member) {
+        final isTargetMember =
+            member.itemType == itemType && member.itemId == itemId;
+        return AiItemReference(
+          itemType: member.itemType,
+          itemId: isTargetMember ? newItemId ?? member.itemId : member.itemId,
+          itemName: isTargetMember ? newName : replace(member.itemName),
+        );
+      }).toList();
+      final updatedItemId = isTarget ? newItemId ?? analysis.itemId : analysis.itemId;
+      final updatedAnalysis = AiItemAnalysis(
+        itemType: analysis.itemType,
+        itemId: updatedItemId,
+        itemName: isTarget ? newName : replace(analysis.itemName),
+        summary: replace(analysis.summary),
+        keywords: analysis.keywords.map(replace).toList(),
+        engine: analysis.engine,
+        engineModel: analysis.engineModel,
+        previewPath: analysis.previewPath == itemId
+            ? newItemId ?? analysis.previewPath
+            : analysis.previewPath,
+        analyzedAt: analysis.analyzedAt,
+        members: members,
+      );
+      final updatedKey = isTarget && newItemId != null
+          ? aiItemAnalysisKey(itemType, newItemId)
+          : entry.key;
+      updatedAnalyses[updatedKey] = updatedAnalysis;
+    }
+    _aiItemAnalyses
+      ..clear()
+      ..addAll(updatedAnalyses);
+  }
+
+  bool _isCurrentItemAttached(String itemType, String itemId) =>
+      switch (itemType) {
+        'image' => _imagesFilePaths.contains(itemId),
+        'audio' => _audios.any((item) => item.id == itemId),
+        'document' => _documents.any((item) => item.id == itemId),
+        'video' => _videos.any((item) => item.id == itemId),
+        _ => false,
+      };
+
+  bool _hasAiAnalysisFor(String itemType, String itemId) =>
+      _currentAiItemAnalyses.values.any(
+        (analysis) =>
+            (analysis.itemType == itemType && analysis.itemId == itemId) ||
+            analysis.members.any(
+              (member) =>
+                  member.itemType == itemType && member.itemId == itemId,
+            ),
+      );
 
   bool _isMediaSelected(_SelectableMediaType type, String id) {
     return _selectedMedia.contains((type: type, id: id));
@@ -623,6 +790,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
 
   void _syncOriginalMediaSnapshots() {
     _originalImagesFilePaths = List<String>.from(_imagesFilePaths);
+    _originalImageDisplayNames = Map<String, String>.from(_imageDisplayNames);
     _originalAudioRefs = _audios.map((a) => (id: a.id, name: a.name)).toList();
     _originalDocRefs = _documents.map((d) => (id: d.id, name: d.name)).toList();
     _originalVideoRefs = _videos.map((v) => (id: v.id, name: v.name)).toList();
@@ -664,6 +832,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     }
     if (_selectedFont != _originalFont) return true;
     if (_imagesChanged()) return true;
+    if (_imageDisplayNamesChanged()) return true;
     if (_audioRefsChanged()) return true;
     if (_docRefsChanged()) return true;
     if (_videoRefsChanged()) return true;
@@ -1950,6 +2119,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         );
       }
       _imagesFilePaths.addAll(widget.note!.imagesFilePaths);
+      _imageDisplayNames.addAll(widget.note!.imageDisplayNames);
       _audios.addAll(widget.note!.audios.map((a) => a.copyWith()));
       _documents.addAll(widget.note!.documents.map((d) => d.copyWith()));
       _videos.addAll(widget.note!.videos.map((v) => v.copyWith()));
@@ -1957,6 +2127,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       _aiVisualSummary = widget.note!.aiVisualSummary;
       _aiAudioTranscript = widget.note!.aiAudioTranscript;
       _aiKeywords = List<String>.from(widget.note!.aiKeywords);
+      _aiItemAnalyses.addAll(widget.note!.aiItemAnalyses);
     }
     for (final block in _textBlocks) {
       _blockTitleControllers[block.id] = TextEditingController(
@@ -2499,6 +2670,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           }
           setState(() {
             _imagesFilePaths.add(imported.filePath);
+            _imageDisplayNames[imported.filePath] =
+                NoteShareService.fileNameForPath(
+                  imported.filePath,
+                  preferredName: file.name,
+                );
           });
         }
         _showDuplicateMediaNotice(duplicateCount);
@@ -2532,6 +2708,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         }
         setState(() {
           _imagesFilePaths.add(imported.filePath);
+          _imageDisplayNames[imported.filePath] =
+              NoteShareService.fileNameForPath(
+                imported.filePath,
+                preferredName: pickedFile.name,
+              );
         });
       }
     } catch (e) {
@@ -2941,6 +3122,264 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final result = await AiService.testConnection();
     if (!mounted) return;
     _showToolSnack(result.message);
+  }
+
+  bool _isItemAlreadySaved(String itemType, String itemId) {
+    final note = widget.note;
+    if (note == null) return false;
+    return switch (itemType) {
+      'image' => note.imagesFilePaths.contains(itemId),
+      'audio' => note.audios.any((item) => item.id == itemId),
+      'document' => note.documents.any((item) => item.id == itemId),
+      'video' => note.videos.any((item) => item.id == itemId),
+      _ => false,
+    };
+  }
+
+  AiItemAnalysis? _analysisForItem(String itemType, String itemId) {
+    final analyses = _currentAiItemAnalyses;
+    final direct = analyses[aiItemAnalysisKey(itemType, itemId)];
+    if (direct != null) return direct;
+    for (final analysis in analyses.values) {
+      if (analysis.members.any(
+        (member) => member.itemType == itemType && member.itemId == itemId,
+      )) {
+        return analysis;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _deleteItemAnalysis(AiItemAnalysis analysis) async {
+    final currentNote = widget.note;
+    if (currentNote == null) return;
+    final shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => MatTransparentAlertDialog(
+        title: const Text('AI sonucunu sil?'),
+        content: Text(
+          '“${analysis.itemName}” analiz kaydı silinecek. Ekin kendisi korunur.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Vazgeç'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(
+              'Sil',
+              style: TextStyle(
+                color: Theme.of(dialogContext).colorScheme.error,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (shouldDelete != true) return;
+    final key = aiItemAnalysisKey(analysis.itemType, analysis.itemId);
+    try {
+      final removed = await NoteStorage.updateNoteById(
+        currentNote.id,
+        (storedNote) => storedNote.aiItemAnalyses.remove(key),
+      );
+      if (!mounted) return;
+      if (!removed) throw StateError('Not artık bulunamadı.');
+      setState(() => _aiItemAnalyses.remove(key));
+      _showToolSnack('AI analiz kaydı silindi. Ek dosya korundu.');
+    } catch (error) {
+      if (mounted) _showToolSnack('AI analiz kaydı silinemedi: $error');
+    }
+  }
+  Future<void> _reanalyzeItemAnalysis(AiItemAnalysis previous) async {
+    final currentNote = widget.note;
+    if (currentNote == null) return;
+    final progressKey = aiItemAnalysisKey(previous.itemType, previous.itemId);
+    if (_aiItemsInProgress.contains(progressKey)) return;
+
+    final analysisNote = Note(
+      id: currentNote.id,
+      title: _titleController.text.trim(),
+      content: '',
+      createdAt: currentNote.createdAt,
+      updatedAt: currentNote.updatedAt,
+      imagesFilePaths: List<String>.from(_imagesFilePaths),
+      audios: _audios.map((item) => item.copyWith()).toList(),
+      documents: _documents.map((item) => item.copyWith()).toList(),
+      videos: _videos.map((item) => item.copyWith()).toList(),
+      aiItemAnalyses: Map<String, AiItemAnalysis>.from(_aiItemAnalyses),
+    );
+    setState(() => _aiItemsInProgress.add(progressKey));
+    try {
+      final updated = await AiService.reanalyzeItemAnalysis(
+        analysisNote,
+        previous,
+      );
+      if (!mounted) return;
+      setState(() {
+        _aiItemAnalyses[
+          aiItemAnalysisKey(updated.itemType, updated.itemId)
+        ] = updated;
+      });
+    } catch (error) {
+      if (mounted) _showToolSnack('AI yeniden incelemesi başarısız: $error');
+    } finally {
+      if (mounted) setState(() => _aiItemsInProgress.remove(progressKey));
+    }
+  }
+  Future<void> _runOrShowItemAnalysis({
+    required String itemType,
+    required String itemId,
+    required String itemName,
+    bool forceReanalysis = false,
+  }) async {
+    final key = aiItemAnalysisKey(itemType, itemId);
+    final previous = _analysisForItem(itemType, itemId);
+    if (previous != null && !forceReanalysis) {
+      await showAiItemAnalysisDialog(
+        context,
+        previous,
+        onReanalyze: () => _reanalyzeItemAnalysis(previous),
+        onDelete: () => _deleteItemAnalysis(previous),
+      );
+      return;
+    }
+    if (!_isItemAlreadySaved(itemType, itemId)) {
+      _showToolSnack('Önce eki içeren notu kaydedin, sonra AI ile inceleyin.');
+      return;
+    }
+    if (_aiItemsInProgress.contains(key)) return;
+    final original = widget.note!;
+    final analysisNote = Note(
+      id: original.id,
+      title: _titleController.text.trim(),
+      content: '',
+      createdAt: original.createdAt,
+      updatedAt: original.updatedAt,
+      imagesFilePaths: List<String>.from(_imagesFilePaths),
+      audios: _audios.map((item) => item.copyWith()).toList(),
+      documents: _documents.map((item) => item.copyWith()).toList(),
+      videos: _videos.map((item) => item.copyWith()).toList(),
+      aiItemAnalyses: Map<String, AiItemAnalysis>.from(_aiItemAnalyses),
+    );
+    setState(() => _aiItemsInProgress.add(key));
+    try {
+      final analysis = await AiService.indexSingleItem(
+        analysisNote,
+        itemType: itemType,
+        itemId: itemId,
+        itemName: itemName,
+      );
+      if (!mounted) return;
+      setState(() => _aiItemAnalyses[key] = analysis);
+      await showAiItemAnalysisDialog(
+        context,
+        analysis,
+        onReanalyze: () => _reanalyzeItemAnalysis(analysis),
+        onDelete: () => _deleteItemAnalysis(analysis),
+      );
+    } catch (error) {
+      if (mounted) _showToolSnack('AI incelemesi tamamlanamadı: $error');
+    } finally {
+      if (mounted) setState(() => _aiItemsInProgress.remove(key));
+    }
+  }
+
+  List<AiItemReference> _selectedAiItems() => [
+    for (final path in _imagesFilePaths)
+      if (_isMediaSelected(_SelectableMediaType.image, path))
+        AiItemReference(
+          itemType: 'image',
+          itemId: path,
+          itemName: path.split(RegExp(r'[\\/]')).last,
+        ),
+    for (final item in _audios)
+      if (_isMediaSelected(_SelectableMediaType.audio, item.id))
+        AiItemReference(
+          itemType: 'audio',
+          itemId: item.id,
+          itemName: item.name,
+        ),
+    for (final item in _documents)
+      if (_isMediaSelected(_SelectableMediaType.document, item.id))
+        AiItemReference(
+          itemType: 'document',
+          itemId: item.id,
+          itemName: item.name,
+        ),
+    for (final item in _videos)
+      if (_isMediaSelected(_SelectableMediaType.video, item.id))
+        AiItemReference(
+          itemType: 'video',
+          itemId: item.id,
+          itemName: item.name,
+        ),
+  ];
+
+  Future<void> _analyzeSelectedFiles() async {
+    final items = _selectedAiItems();
+    if (items.length < 2) {
+      _showToolSnack('Birlikte AI incelemesi için en az iki dosya seçin.');
+      return;
+    }
+    final note = widget.note;
+    if (note == null ||
+        items.any((item) => !_isItemAlreadySaved(item.itemType, item.itemId))) {
+      _showToolSnack('Önce seçili ekleri içeren notu kaydedin.');
+      return;
+    }
+    const pendingKey = 'group:pending';
+    if (_aiItemsInProgress.contains(pendingKey)) return;
+    final selectedIds = items
+        .map((item) => '${item.itemType}:${item.itemId}')
+        .toSet();
+    final selectedNote = Note(
+      id: note.id,
+      title: _titleController.text.trim(),
+      content: '',
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      imagesFilePaths: items
+          .where((item) => item.itemType == 'image')
+          .map((item) => item.itemId)
+          .toList(),
+      audios: _audios
+          .where((item) => selectedIds.contains('audio:${item.id}'))
+          .map((item) => item.copyWith())
+          .toList(),
+      documents: _documents
+          .where((item) => selectedIds.contains('document:${item.id}'))
+          .map((item) => item.copyWith())
+          .toList(),
+      videos: _videos
+          .where((item) => selectedIds.contains('video:${item.id}'))
+          .map((item) => item.copyWith())
+          .toList(),
+    );
+    setState(() => _aiItemsInProgress.add(pendingKey));
+    _showToolSnack('Seçilen ${items.length} ek birlikte inceleniyor…');
+    try {
+      final analysis = await AiService.indexSelectedItems(
+        selectedNote,
+        items: items,
+      );
+      if (!mounted) return;
+      setState(() {
+        _aiItemAnalyses[aiItemAnalysisKey('group', analysis.itemId)] = analysis;
+        _selectedMedia.clear();
+      });
+      await showAiItemAnalysisDialog(
+        context,
+        analysis,
+        onReanalyze: () => _reanalyzeItemAnalysis(analysis),
+        onDelete: () => _deleteItemAnalysis(analysis),
+      );
+    } catch (error) {
+      if (mounted) _showToolSnack('Toplu AI incelemesi tamamlanamadı: $error');
+    } finally {
+      if (mounted) setState(() => _aiItemsInProgress.remove(pendingKey));
+    }
   }
 
   /// Alt çubuktaki sandviç menü: biçimlendirme ve görünüm araçlarını
@@ -3543,6 +3982,19 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         .where((item) => item.type.isFileBacked)
         .map(_pathForSelectedMedia)
         .toList();
+    final transferredAnalysisKeys = <String>{};
+    for (final media in mediaItems) {
+      final itemType = switch (media.type) {
+        _SelectableMediaType.image => 'image',
+        _SelectableMediaType.audio => 'audio',
+        _SelectableMediaType.document => 'document',
+        _SelectableMediaType.video => 'video',
+        _ => null,
+      };
+      if (itemType != null) {
+        transferredAnalysisKeys.add(aiItemAnalysisKey(itemType, media.id));
+      }
+    }
     if (checkDuplicatePaths && incomingPaths.isNotEmpty) {
       try {
         for (final targetNote in targetNotes) {
@@ -3595,6 +4047,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
 
       for (final targetNote in matchingTargets) {
         onAddToTarget(targetNote);
+        _copyAiItemAnalysesToTarget(targetNote, transferredAnalysisKeys);
         _prependChangeLog(targetNote.changeLogs, targetLog);
         targetNote.updatedAt = timestamp;
       }
@@ -3606,6 +4059,15 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         if (currentIndex != -1) {
           final currentNote = allNotes[currentIndex];
           onRemoveFromCurrentNote(currentNote);
+          currentNote.aiItemAnalyses.removeWhere((key, analysis) {
+            if (analysis.itemType == 'group') {
+              return analysis.members.any((member) =>
+                  transferredAnalysisKeys.contains(
+                    aiItemAnalysisKey(member.itemType, member.itemId),
+                  ));
+            }
+            return transferredAnalysisKeys.contains(key);
+          });
           _prependChangeLog(currentNote.changeLogs, sourceLog);
           currentNote.updatedAt = timestamp;
         }
@@ -3643,6 +4105,22 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     return true;
   }
 
+  void _copyAiItemAnalysesToTarget(Note target, Set<String> transferredKeys) {
+    for (final analysis in _currentAiItemAnalyses.values) {
+      if (analysis.itemType == 'group') {
+        final memberKeys = analysis.members
+            .map((member) => aiItemAnalysisKey(member.itemType, member.itemId))
+            .toSet();
+        if (memberKeys.isNotEmpty && memberKeys.every(transferredKeys.contains)) {
+          target.aiItemAnalyses[aiItemAnalysisKey('group', analysis.itemId)] =
+              analysis;
+        }
+        continue;
+      }
+      final key = aiItemAnalysisKey(analysis.itemType, analysis.itemId);
+      if (transferredKeys.contains(key)) target.aiItemAnalyses[key] = analysis;
+    }
+  }
   String _pathForSelectedMedia(_SelectedMedia media) {
     switch (media.type) {
       case _SelectableMediaType.image:
@@ -3687,6 +4165,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             case _SelectableMediaType.image:
               if (!target.imagesFilePaths.contains(selected.id)) {
                 target.imagesFilePaths.add(selected.id);
+              }
+              final displayName = _imageDisplayNames[selected.id];
+              if (displayName != null) {
+                target.imageDisplayNames[selected.id] = displayName;
               }
             case _SelectableMediaType.audio:
               final item = _audios.firstWhere(
@@ -3747,6 +4229,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             id: path,
           )),
         );
+        for (final selected in selectedMedia) {
+          if (selected.type == _SelectableMediaType.image) {
+            current.imageDisplayNames.remove(selected.id);
+          }
+        }
         current.audios.removeWhere(
           (item) => selectedMedia.contains((
             type: _SelectableMediaType.audio,
@@ -3785,6 +4272,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             id: path,
           )),
         );
+        for (final selected in selectedMedia) {
+          if (selected.type == _SelectableMediaType.image) {
+            _imageDisplayNames.remove(selected.id);
+          }
+        }
         _audios.removeWhere(
           (item) => selectedMedia.contains((
             type: _SelectableMediaType.audio,
@@ -3982,24 +4474,132 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       );
   }
 
+  Future<void> _renameImage(String path) async {
+    final index = _imagesFilePaths.indexOf(path);
+    if (index < 0) return;
+    final currentName = _imageDisplayNames[path] ?? 'Fotoğraf ${index + 1}';
+    final name = await showRenameItemDialog(
+      context: context,
+      title: 'Fotoğraf Adını Değiştir',
+      labelText: 'Fotoğraf Adı',
+      initialValue: currentName,
+    );
+    if (name == null || !mounted) return;
+    try {
+      final renamedPath = await NoteFileStorage.copyAttachmentWithName(
+        path,
+        name,
+      );
+      if (!mounted) return;
+      final actualName = NoteShareService.fileNameForPath(renamedPath);
+      setState(() {
+        _replaceAiItemName(
+          'image',
+          path,
+          currentName,
+          actualName,
+          newItemId: renamedPath,
+        );
+        _imagesFilePaths[index] = renamedPath;
+        _imageDisplayNames.remove(path);
+        _imageDisplayNames[renamedPath] = actualName;
+        if (_coverThumbnailPath == path) _coverThumbnailPath = renamedPath;
+      });
+    } catch (error) {
+      if (mounted) _showError('Fotoğraf yeniden adlandırılamadı: $error');
+    }
+  }
+
+  Future<void> _renameAudio(int index, String newName) async {
+    if (index < 0 || index >= _audios.length) return;
+    final item = _audios[index];
+    try {
+      final newPath = await NoteFileStorage.copyAttachmentWithName(
+        item.filePath,
+        newName,
+      );
+      if (!mounted) return;
+      final actualName = NoteShareService.fileNameForPath(newPath);
+      setState(() {
+        _replaceAiItemName('audio', item.id, item.name, actualName);
+        item
+          ..name = actualName
+          ..filePath = newPath;
+      });
+    } catch (error) {
+      if (mounted) _showError('Ses dosyası yeniden adlandırılamadı: $error');
+    }
+  }
+
+  Future<void> _renameDocument(int index, String newName) async {
+    if (index < 0 || index >= _documents.length) return;
+    final item = _documents[index];
+    try {
+      final newPath = await NoteFileStorage.copyAttachmentWithName(
+        item.filePath,
+        newName,
+      );
+      if (!mounted) return;
+      final actualName = NoteShareService.fileNameForPath(newPath);
+      setState(() {
+        _replaceAiItemName('document', item.id, item.name, actualName);
+        item.name = actualName;
+        item.filePath = newPath;
+      });
+    } catch (error) {
+      if (mounted) _showError('Belge yeniden adlandırılamadı: $error');
+    }
+  }
+
+  Future<void> _renameVideo(int index, String newName) async {
+    if (index < 0 || index >= _videos.length) return;
+    final item = _videos[index];
+    try {
+      final newPath = await NoteFileStorage.copyAttachmentWithName(
+        item.filePath,
+        newName,
+      );
+      if (!mounted) return;
+      final actualName = NoteShareService.fileNameForPath(newPath);
+      setState(() {
+        _replaceAiItemName('video', item.id, item.name, actualName);
+        item
+          ..name = actualName
+          ..filePath = newPath;
+      });
+    } catch (error) {
+      if (mounted) _showError('Video yeniden adlandırılamadı: $error');
+    }
+  }
+
   void _transferImage(int index) {
     final path = _imagesFilePaths[index];
+    final displayName = _imageDisplayNames[path];
     _transferMedia(
       mediaType: 'Fotoğraf',
-      mediaName: 'Fotoğraf ${index + 1}',
+      mediaName: displayName ?? 'Fotoğraf ${index + 1}',
       mediaItems: {(type: _SelectableMediaType.image, id: path)},
       onAddToTarget: (target) {
         if (!target.imagesFilePaths.contains(path)) {
           target.imagesFilePaths.add(path);
         }
+        if (displayName != null) target.imageDisplayNames[path] = displayName;
       },
-      onRemoveFromCurrentNote: (current) =>
-          current.imagesFilePaths.remove(path),
-      onRemoveFromCurrent: () => _imagesFilePaths.remove(path),
+      onRemoveFromCurrentNote: (current) {
+        current.imagesFilePaths.remove(path);
+        current.imageDisplayNames.remove(path);
+      },
+      onRemoveFromCurrent: () {
+        _imagesFilePaths.remove(path);
+        _imageDisplayNames.remove(path);
+      },
     );
   }
 
-  void _removeImage(int index) => _imagesFilePaths.removeAt(index);
+  void _removeImage(int index) {
+    _imageDisplayNames.remove(_imagesFilePaths[index]);
+    _imagesFilePaths.removeAt(index);
+  }
 
   /// Tek bir konumu başka notlara kopyalar veya taşır.
   void _transferLocation(int index) {
@@ -4259,12 +4859,22 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       switch (item.type) {
         case _SelectableMediaType.image:
           paths.add(item.id);
+          final imageName = _imageDisplayNames[item.id] ?? 'Fotoğraf';
+          names[item.id] = imageName;
+          final imageComment = _aiShareTextForItem(
+            'image',
+            item.id,
+            imageName,
+          );
+          if (imageComment != null) textParts.add(imageComment);
         case _SelectableMediaType.audio:
           final index = _audios.indexWhere((audio) => audio.id == item.id);
           if (index != -1) {
             final audio = _audios[index];
             paths.add(audio.filePath);
             names[audio.filePath] = audio.name;
+            final comment = _aiShareTextForItem('audio', audio.id, audio.name);
+            if (comment != null) textParts.add(comment);
           }
         case _SelectableMediaType.document:
           final index = _documents.indexWhere((doc) => doc.id == item.id);
@@ -4272,6 +4882,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             final doc = _documents[index];
             paths.add(doc.filePath);
             names[doc.filePath] = doc.name;
+            final comment = _aiShareTextForItem('document', doc.id, doc.name);
+            if (comment != null) textParts.add(comment);
           }
         case _SelectableMediaType.video:
           final index = _videos.indexWhere((video) => video.id == item.id);
@@ -4279,6 +4891,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
             final video = _videos[index];
             paths.add(video.filePath);
             names[video.filePath] = video.name;
+            final comment = _aiShareTextForItem('video', video.id, video.name);
+            if (comment != null) textParts.add(comment);
           }
         case _SelectableMediaType.location:
           final loc = _resolveLocationSelection(item.id);
@@ -4533,6 +5147,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       // Değişiklik yoksa eski tarihi koru
       updatedAt: changed ? now : (widget.note?.updatedAt ?? now),
       imagesFilePaths: _imagesFilePaths,
+      imageDisplayNames: Map<String, String>.fromEntries(
+        _imageDisplayNames.entries.where(
+          (entry) => _imagesFilePaths.contains(entry.key),
+        ),
+      ),
       coverThumbnailPath: _coverThumbnailPath,
       backgroundImagePath: _backgroundImagePath,
       hideAppBackground: _hideAppBackground,
@@ -4560,6 +5179,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       aiVisualSummary: _aiVisualSummary,
       aiAudioTranscript: _aiAudioTranscript,
       aiKeywords: _aiKeywords,
+      aiItemAnalyses: _currentAiItemAnalyses,
       // Elle kaydetmek, notu indeksleyen sağlayıcı bilgisini silmemeli.
       aiEngine: widget.note?.aiEngine,
       textBlocks: textBlocks,
@@ -4579,17 +5199,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       freshNotes.insert(0, noteToSave);
     }
     await NoteStorage.saveNotes(freshNotes);
-
-    // 2. Eğer medya değişmişse arka planda AI analizi başlat
-    // 2. Eğer medya veya belge değişmişse arka planda AI analizi başlat
-    if (changed &&
-        (noteToSave.hasImages ||
-            noteToSave.hasAudio ||
-            noteToSave.hasVideos ||
-            noteToSave.hasDocuments)) {
-      // Eski _runAiAnalysisInBackground yerine yeni fonksiyonumuzu çağırıyoruz
-      unawaited(AiService.processNoteAiIndex(noteToSave));
-    }
 
     // Alarmı ayarla veya iptal et
     if (_reminderDateTime != null &&
@@ -5003,6 +5612,21 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                           onPressed: _shareSelectedMedia,
                         ),
                         IconButton(
+                          icon: _aiItemsInProgress.contains('group:pending')
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.auto_awesome_outlined),
+                          tooltip: 'Seçilen ekleri AI ile birlikte incele',
+                          onPressed: _aiItemsInProgress.contains('group:pending')
+                              ? null
+                              : _analyzeSelectedFiles,
+                        ),
+                        IconButton(
                           icon: const Icon(Icons.drive_file_move_outlined),
                           tooltip: 'Seçilenleri başka nota kopyala veya taşı',
                           onPressed: _transferSelectedMedia,
@@ -5159,6 +5783,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                         );
                                       }
                                       final imagePath = _imagesFilePaths[index];
+                                      final imageName =
+                                          _imageDisplayNames[imagePath] ??
+                                          'Fotoğraf ${index + 1}';
                                       final isSelected = _isMediaSelected(
                                         _SelectableMediaType.image,
                                         imagePath,
@@ -5223,7 +5850,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                                     BorderRadius.circular(12),
                                               ),
                                               child: Text(
-                                                '${index + 1} / $_imageCount',
+                                                '$imageName · ${index + 1}/$_imageCount',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
                                                   color: Colors.white,
                                                   fontSize: 11,
@@ -5232,6 +5861,12 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                               ),
                                             ),
                                           ),
+                                          if (_hasAiAnalysisFor('image', imagePath))
+                                            const Positioned(
+                                              top: 8,
+                                              left: 8,
+                                              child: AiIndexedBadge(),
+                                            ),
                                           if (_isSelectingMedia)
                                             Positioned(
                                               top: 8,
@@ -5271,12 +5906,37 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                                     ),
                                                     clipBehavior:
                                                         Clip.antiAlias,
-                                                    onSelected: (value) {
+                                                    onSelected: (value) async {
                                                       switch (value) {
+                                                        case 'rename':
+                                                          await _renameImage(imagePath);
+                                                        case 'ai':
+                                                          _runOrShowItemAnalysis(
+                                                            itemType: 'image',
+                                                            itemId: imagePath,
+                                                            itemName: imageName,
+                                                          );
+                                                        case 'ai_reanalyze':
+                                                          _runOrShowItemAnalysis(
+                                                            itemType: 'image',
+                                                            itemId: imagePath,
+                                                            itemName: imageName,
+                                                            forceReanalysis: true,
+                                                          );
                                                         case 'share':
                                                           _shareFiles([
                                                             imagePath,
-                                                          ]);
+                                                          ],
+                                                            text: _aiShareTextForItem(
+                                                              'image',
+                                                              imagePath,
+                                                              imageName,
+                                                            ),
+                                                            subject: imageName,
+                                                            names: {
+                                                              imagePath: imageName,
+                                                            },
+                                                          );
                                                         case 'transfer':
                                                           _transferImage(index);
                                                         case 'delete':
@@ -5288,6 +5948,49 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                                       }
                                                     },
                                                     itemBuilder: (ctx) => [
+                                                      const PopupMenuItem(
+                                                        value: 'rename',
+                                                        child: ListTile(
+                                                          leading: Icon(Icons.edit_outlined),
+                                                          title: Text('Yeniden Adlandır'),
+                                                          contentPadding: EdgeInsets.zero,
+                                                        ),
+                                                      ),
+                                                      PopupMenuItem(
+                                                        value: 'ai',
+                                                        child: ListTile(
+                                                          leading: Icon(
+                                                            _hasAiAnalysisFor(
+                                                              'image',
+                                                              imagePath,
+                                                            )
+                                                                ? Icons.auto_awesome
+                                                                : Icons.auto_awesome_outlined,
+                                                          ),
+                                                          title: Text(
+                                                            _hasAiAnalysisFor(
+                                                              'image',
+                                                              imagePath,
+                                                            )
+                                                                ? 'AI sonucunu göster'
+                                                                : 'AI ile incele',
+                                                          ),
+                                                          contentPadding:
+                                                              EdgeInsets.zero,
+                                                        ),
+                                                      ),
+                                                      if (_hasAiAnalysisFor(
+                                                        'image',
+                                                        imagePath,
+                                                      ))
+                                                        PopupMenuItem(
+                                                          value: 'ai_reanalyze',
+                                                          child: ListTile(
+                                                            leading: const Icon(Icons.refresh_rounded),
+                                                            title: const Text('AI ile yeniden incele'),
+                                                            contentPadding: EdgeInsets.zero,
+                                                          ),
+                                                        ),
                                                       const PopupMenuItem(
                                                         value: 'share',
                                                         child: ListTile(
@@ -5369,11 +6072,36 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                         _SelectableMediaType.audio,
                                         _audios[index].id,
                                       ),
+                                  aiIndexedIds: _currentAiItemAnalyses.values
+                                      .where((analysis) => analysis.members.any(
+                                        (member) => member.itemType == 'audio',
+                                      ) || analysis.itemType == 'audio')
+                                      .expand((analysis) => analysis.itemType == 'audio'
+                                          ? [analysis.itemId]
+                                          : analysis.members
+                                              .where((member) => member.itemType == 'audio')
+                                              .map((member) => member.itemId))
+                                      .toSet(),
+                                  onAiAction: (index) {
+                                    final item = _audios[index];
+                                    _runOrShowItemAnalysis(
+                                      itemType: 'audio',
+                                      itemId: item.id,
+                                      itemName: item.name,
+                                    );
+                                  },
+                                  onAiReanalyze: (index) {
+                                    final item = _audios[index];
+                                    _runOrShowItemAnalysis(
+                                      itemType: 'audio',
+                                      itemId: item.id,
+                                      itemName: item.name,
+                                      forceReanalysis: true,
+                                    );
+                                  },
                                   onDelete: (idx) =>
                                       setState(() => _audios.removeAt(idx)),
-                                  onRename: (idx, newName) => setState(
-                                    () => _audios[idx].name = newName,
-                                  ),
+                                  onRename: _renameAudio,
                                   onTransfer: (idx) {
                                     final item = _audios[idx];
                                     _transferMedia(
@@ -5401,6 +6129,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                     final item = _audios[idx];
                                     _shareFiles(
                                       [item.filePath],
+                                      text: _aiShareTextForItem(
+                                        'audio',
+                                        item.id,
+                                        item.name,
+                                      ),
                                       subject: item.name,
                                       names: {item.filePath: item.name},
                                     );
@@ -5429,8 +6162,36 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                         _SelectableMediaType.document,
                                         _documents[index].id,
                                       ),
+                                  aiIndexedIds: _currentAiItemAnalyses.values
+                                      .where((analysis) => analysis.members.any(
+                                        (member) => member.itemType == 'document',
+                                      ) || analysis.itemType == 'document')
+                                      .expand((analysis) => analysis.itemType == 'document'
+                                          ? [analysis.itemId]
+                                          : analysis.members
+                                              .where((member) => member.itemType == 'document')
+                                              .map((member) => member.itemId))
+                                      .toSet(),
+                                  onAiAction: (index) {
+                                    final item = _documents[index];
+                                    _runOrShowItemAnalysis(
+                                      itemType: 'document',
+                                      itemId: item.id,
+                                      itemName: item.name,
+                                    );
+                                  },
+                                  onAiReanalyze: (index) {
+                                    final item = _documents[index];
+                                    _runOrShowItemAnalysis(
+                                      itemType: 'document',
+                                      itemId: item.id,
+                                      itemName: item.name,
+                                      forceReanalysis: true,
+                                    );
+                                  },
                                   onDelete: (idx) =>
                                       setState(() => _documents.removeAt(idx)),
+                                  onRename: _renameDocument,
                                   onTransfer: (idx) {
                                     final doc = _documents[idx];
                                     _transferMedia(
@@ -5458,6 +6219,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                     final doc = _documents[idx];
                                     _shareFiles(
                                       [doc.filePath],
+                                      text: _aiShareTextForItem(
+                                        'document',
+                                        doc.id,
+                                        doc.name,
+                                      ),
                                       subject: doc.name,
                                       names: {doc.filePath: doc.name},
                                     );
@@ -5486,13 +6252,38 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                         _SelectableMediaType.video,
                                         _videos[index].id,
                                       ),
+                                  aiIndexedIds: _currentAiItemAnalyses.values
+                                      .where((analysis) => analysis.members.any(
+                                        (member) => member.itemType == 'video',
+                                      ) || analysis.itemType == 'video')
+                                      .expand((analysis) => analysis.itemType == 'video'
+                                          ? [analysis.itemId]
+                                          : analysis.members
+                                              .where((member) => member.itemType == 'video')
+                                              .map((member) => member.itemId))
+                                      .toSet(),
+                                  onAiAction: (index) {
+                                    final item = _videos[index];
+                                    _runOrShowItemAnalysis(
+                                      itemType: 'video',
+                                      itemId: item.id,
+                                      itemName: item.name,
+                                    );
+                                  },
+                                  onAiReanalyze: (index) {
+                                    final item = _videos[index];
+                                    _runOrShowItemAnalysis(
+                                      itemType: 'video',
+                                      itemId: item.id,
+                                      itemName: item.name,
+                                      forceReanalysis: true,
+                                    );
+                                  },
                                   onGenerateThumbnail:
                                       _regenerateVideoThumbnail,
                                   onDelete: (idx) =>
                                       setState(() => _videos.removeAt(idx)),
-                                  onRename: (idx, newName) => setState(
-                                    () => _videos[idx].name = newName,
-                                  ),
+                                  onRename: _renameVideo,
                                   onTransfer: (idx) {
                                     final vid = _videos[idx];
                                     _transferMedia(
@@ -5520,6 +6311,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                     final vid = _videos[idx];
                                     _shareFiles(
                                       [vid.filePath],
+                                      text: _aiShareTextForItem(
+                                        'video',
+                                        vid.id,
+                                        vid.name,
+                                      ),
                                       subject: vid.name,
                                       names: {vid.filePath: vid.name},
                                     );

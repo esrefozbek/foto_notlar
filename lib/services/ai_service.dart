@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
+import 'ai_prompt_library.dart';
 import 'note_storage.dart';
 
 class AiAnalysisResult {
@@ -117,7 +118,6 @@ class AiService {
   static const int _maxInlineVideoBytes = 12 * 1024 * 1024;
   static const int _maxTotalInlineBytes = 18 * 1024 * 1024;
   static const int _maxInlineDocumentBytes = 10 * 1024 * 1024;
-  static const String _customPromptPrefsKey = 'custom_ai_prompt';
   static const String _keywordCountPrefsKey = 'ai_keyword_count';
   static const String _providerPrefsKey = 'ai_provider';
 
@@ -400,22 +400,7 @@ class AiService {
     await prefs.remove(keyName);
   }
 
-  // ── Özel Prompt ve Kelime Sayısı Yönetimi ──
-  static Future<String?> getCustomPrompt() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_customPromptPrefsKey);
-  }
-
-  static Future<void> setCustomPrompt(String prompt) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_customPromptPrefsKey, prompt.trim());
-  }
-
-  static Future<void> removeCustomPrompt() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_customPromptPrefsKey);
-  }
-
+  // ── Analiz ayarları ──
   static Future<int> getKeywordCount() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getInt(_keywordCountPrefsKey) ?? 15;
@@ -644,26 +629,26 @@ class AiService {
     final parts = <Map<String, dynamic>>[];
 
     final keywordCount = await getKeywordCount();
-    final customPrompt = await getCustomPrompt();
-
-    final defaultPrompt =
-        'Sen bir kişisel asistan ve çoklu ortam not analizcisisin. Sana verilen görsel, ses, belge veya içerikleri analiz et.\n'
-        'Görsellerdeki tüm nesneleri (renkleri, kıyafetleri, insanları, ortamı, aktiviteleri) tespit et.\n'
-        'EĞER BİR PDF VEYA BELGE VARSA: İçindeki TÜM yazıları, başlıkları, tarihleri, tutarları ve önemli bilgileri oku.\n'
-        'EĞER SES VEYA VİDEO VARSA: Konuşmaları ve sesleri analiz et.\n'
-        'ÖNEMLİ: Eğer görselde veya metinde belirli bir marka, yer, kişi, bina veya tarihi bir eser görüyorsan, bunu Google Arama kullanarak araştır ve ÖZET kısmına bu bilgiyi ekle.\n'
-        'Çıktıyı YALNIZCA şu formatta ver:\n'
-        'ÖZET: <1-2 cümlelik Türkçe sahne ve içerik özeti>\n'
-        'ETİKETLER: <virgülle ayrılmış $keywordCount adet Türkçe anahtar kelime, örn: fatura, 15 ocak 2026, mavi kazak, karpuz>';
-
-    final prompt = (customPrompt != null && customPrompt.isNotEmpty)
-        ? customPrompt
-        : defaultPrompt;
-
-    parts.add({
-      'text':
-          '$prompt\nNot Başlığı: "${note.title}"\nNot İçeriği: "${note.content}"',
-    });
+    final libraryInstructions = await AiPromptLibrary.instructionsFor(
+      keywordCount: keywordCount,
+      hasPhoto: note.hasImages,
+      hasVideo: note.hasVideos,
+      hasPdf: note.documents.any(
+        (document) => document.extension.toLowerCase() == 'pdf',
+      ),
+      hasAudio: note.hasAudio,
+      hasTextDocument: note.documents.any(
+        (document) =>
+            const ['txt', 'csv', 'md', 'json', 'xml', 'html', 'log'].contains(
+              document.extension.toLowerCase(),
+            ),
+      ),
+    );
+    final noteText = [
+      if (libraryInstructions.isNotEmpty) libraryInstructions,
+      'Not Başlığı: "${note.title}"\nNot İçeriği: "${note.content}"',
+    ].join('\n\n');
+    parts.add({'text': noteText});
 
     var totalInlineBytes = 0;
 
@@ -1236,25 +1221,28 @@ class AiService {
     String apiKey,
   ) async {
     final keywordCount = await getKeywordCount();
-    final customPrompt = await getCustomPrompt();
-
-    final defaultPrompt =
-        'Sen bir kişisel asistan ve çoklu ortam not analizcisisin. Sana verilen metni ve varsa görselleri analiz et.\n'
-        'Görsellerdeki tüm nesneleri (renkleri, kıyafetleri, insanları, ortamı, aktiviteleri) tespit et.\n'
-        'Metin belgelerindeki başlıkları, tarihleri, tutarları ve önemli bilgileri çıkar.\n'
-        'Çıktıyı YALNIZCA şu formatta ver:\n'
-        'ÖZET: <1-2 cümlelik Türkçe içerik özeti>\n'
-        'ETİKETLER: <virgülle ayrılmış $keywordCount adet Türkçe anahtar kelime>';
-
-    final prompt = (customPrompt != null && customPrompt.isNotEmpty)
-        ? customPrompt
-        : defaultPrompt;
-
+    final libraryInstructions = await AiPromptLibrary.instructionsFor(
+      keywordCount: keywordCount,
+      hasPhoto: note.hasImages,
+      hasVideo: note.hasVideos,
+      hasPdf: note.documents.any(
+        (document) => document.extension.toLowerCase() == 'pdf',
+      ),
+      hasAudio: note.hasAudio,
+      hasTextDocument: note.documents.any(
+        (document) =>
+            const ['txt', 'csv', 'md', 'json', 'xml', 'html', 'log'].contains(
+              document.extension.toLowerCase(),
+            ),
+      ),
+    );
     final textContent = <Map<String, dynamic>>[
       {
         'type': 'text',
-        'text':
-            '$prompt\nNot Başlığı: "${note.title}"\nNot İçeriği: "${note.content}"',
+        'text': [
+          if (libraryInstructions.isNotEmpty) libraryInstructions,
+          'Not Başlığı: "${note.title}"\nNot İçeriği: "${note.content}"',
+        ].join('\n\n'),
       },
     ];
 
@@ -1618,12 +1606,149 @@ class AiService {
     return result;
   }
 
-  /// Arka plan otomatik indekslemesi için sessiz sarmalayıcı.
-  static Future<void> processNoteAiIndex(Note note) async {
-    try {
-      await indexSingleNote(note);
-    } catch (e) {
-      debugPrint('❌ Otomatik indeksleme hatası (${note.title}): $e');
+  static Future<AiItemAnalysis> reanalyzeItemAnalysis(
+    Note note,
+    AiItemAnalysis previous,
+  ) {
+    if (previous.itemType == 'group') {
+      return indexSelectedItems(
+        note,
+        items: previous.members,
+        analysisId: previous.itemId,
+      );
     }
+    return indexSingleItem(
+      note,
+      itemType: previous.itemType,
+      itemId: previous.itemId,
+      itemName: previous.itemName,
+    );
+  }
+  /// Tek bir eki analiz eder; diğer ekler bu isteğe dahil edilmez.
+  static Future<AiItemAnalysis> indexSingleItem(
+    Note note, {
+    required String itemType,
+    required String itemId,
+    required String itemName,
+  }) async {
+    final selected = Note(
+      id: note.id,
+      title: note.title,
+      content: '',
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      imagesFilePaths: itemType == 'image' ? [itemId] : const [],
+      audios: itemType == 'audio'
+          ? note.audios.where((item) => item.id == itemId).toList()
+          : const [],
+      documents: itemType == 'document'
+          ? note.documents.where((item) => item.id == itemId).toList()
+          : const [],
+      videos: itemType == 'video'
+          ? note.videos.where((item) => item.id == itemId).toList()
+          : const [],
+    );
+    final itemExists = switch (itemType) {
+      'image' => note.imagesFilePaths.contains(itemId),
+      'audio' => note.audios.any((item) => item.id == itemId),
+      'document' => note.documents.any((item) => item.id == itemId),
+      'video' => note.videos.any((item) => item.id == itemId),
+      _ => false,
+    };
+    if (!itemExists) throw StateError('Bu ek artık notta bulunmuyor.');
+
+    final result = await analyzeNote(selected);
+    String? previewPath;
+    if (itemType == 'image') previewPath = itemId;
+    if (itemType == 'video') {
+      for (final video in note.videos) {
+        if (video.id == itemId && video.thumbnailFilePath.isNotEmpty) {
+          previewPath = video.thumbnailFilePath;
+          break;
+        }
+      }
+    }
+
+    final analysis = AiItemAnalysis(
+      itemType: itemType,
+      itemId: itemId,
+      itemName: itemName,
+      summary: result.visualSummary ?? 'Analiz tamamlandı.',
+      keywords: result.keywords,
+      engine: result.engine,
+      engineModel: result.engineModel,
+      previewPath: previewPath,
+      analyzedAt: DateTime.now(),
+    );
+    final key = aiItemAnalysisKey(itemType, itemId);
+    note.aiItemAnalyses[key] = analysis;
+    await NoteStorage.updateNoteById(note.id, (storedNote) {
+      storedNote.aiItemAnalyses[key] = analysis;
+    });
+    return analysis;
+  }
+
+  /// Birden fazla seçili eki birlikte analiz eder; not metni analiz isteğine eklenmez.
+  static Future<AiItemAnalysis> indexSelectedItems(
+    Note note, {
+    required List<AiItemReference> items,
+    String? analysisId,
+  }) async {
+    if (items.length < 2) {
+      throw ArgumentError('Birlikte analiz için en az iki ek seçin.');
+    }
+    final itemIds = items.map((item) => '${item.itemType}:${item.itemId}').toSet();
+    final expectedIds = <String>{
+      ...note.imagesFilePaths.map((id) => 'image:$id'),
+      ...note.audios.map((item) => 'audio:${item.id}'),
+      ...note.documents.map((item) => 'document:${item.id}'),
+      ...note.videos.map((item) => 'video:${item.id}'),
+    };
+    if (itemIds.length != items.length || !itemIds.every(expectedIds.contains)) {
+      throw StateError('Seçilen eklerden biri notta artık bulunmuyor.');
+    }
+
+    final selectedNote = Note(
+      id: note.id,
+      title: note.title,
+      content: '',
+      createdAt: note.createdAt,
+      updatedAt: note.updatedAt,
+      imagesFilePaths: items
+          .where((item) => item.itemType == 'image')
+          .map((item) => item.itemId)
+          .toList(),
+      audios: note.audios
+          .where((item) => itemIds.contains('audio:${item.id}'))
+          .map((item) => item.copyWith())
+          .toList(),
+      documents: note.documents
+          .where((item) => itemIds.contains('document:${item.id}'))
+          .map((item) => item.copyWith())
+          .toList(),
+      videos: note.videos
+          .where((item) => itemIds.contains('video:${item.id}'))
+          .map((item) => item.copyWith())
+          .toList(),
+    );
+    final result = await analyzeNote(selectedNote);
+    final groupId = analysisId ?? DateTime.now().microsecondsSinceEpoch.toString();
+    final analysis = AiItemAnalysis(
+      itemType: 'group',
+      itemId: groupId,
+      itemName: '${items.length} ek birlikte yorumlandı',
+      summary: result.visualSummary ?? 'Analiz tamamlandı.',
+      keywords: result.keywords,
+      engine: result.engine,
+      engineModel: result.engineModel,
+      analyzedAt: DateTime.now(),
+      members: List<AiItemReference>.unmodifiable(items),
+    );
+    final key = aiItemAnalysisKey('group', groupId);
+    note.aiItemAnalyses[key] = analysis;
+    await NoteStorage.updateNoteById(note.id, (storedNote) {
+      storedNote.aiItemAnalyses[key] = analysis;
+    });
+    return analysis;
   }
 }

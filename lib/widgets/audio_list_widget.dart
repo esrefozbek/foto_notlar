@@ -8,6 +8,7 @@ import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
 import 'rename_item_dialog.dart';
 import 'selection_indicator.dart';
+import 'ai_indexed_badge.dart';
 
 class AudioListWidget extends StatefulWidget {
   final List<AudioItem> audios;
@@ -20,6 +21,9 @@ class AudioListWidget extends StatefulWidget {
   final Set<String> selectedIds;
   final ValueChanged<int>? onItemLongPress;
   final ValueChanged<int>? onSelectionTap;
+  final ValueChanged<int>? onAiAction;
+  final ValueChanged<int>? onAiReanalyze;
+  final Set<String> aiIndexedIds;
 
   const AudioListWidget({
     super.key,
@@ -33,6 +37,9 @@ class AudioListWidget extends StatefulWidget {
     this.selectedIds = const {},
     this.onItemLongPress,
     this.onSelectionTap,
+    this.onAiAction,
+    this.onAiReanalyze,
+    this.aiIndexedIds = const {},
   });
 
   @override
@@ -157,7 +164,7 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                 color: color,
               ),
             ),
-          ],
+        ],
         ),
         const SizedBox(height: 8),
         ListView.separated(
@@ -260,6 +267,11 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                                       ),
                                     ),
                                   ),
+                                  if (widget.aiIndexedIds.contains(audio.id))
+                                    const Padding(
+                                      padding: EdgeInsets.only(left: 5),
+                                      child: AiIndexedBadge(compact: true),
+                                    ),
                                 ],
                               ),
                               const SizedBox(height: 2),
@@ -308,6 +320,10 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                                 widget.onTransfer?.call(index);
                               } else if (val == 'share') {
                                 widget.onShare?.call(index);
+                              } else if (val == 'ai') {
+                                widget.onAiAction?.call(index);
+                              } else if (val == 'ai_reanalyze') {
+                                widget.onAiReanalyze?.call(index);
                               } else if (val == 'delete') {
                                 if (isCurrent) await _audioPlayer.stop();
                                 widget.onDelete(index);
@@ -346,6 +362,28 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                                       ),
                                       SizedBox(width: 8),
                                       Text('Başka Nota Kopyala / Taşı'),
+                                    ],
+                                  ),
+                              ),
+                                                            if (widget.onAiAction != null)
+                                PopupMenuItem(
+                                  value: 'ai',
+                                  child: Row(
+                                    children: [
+                                      Icon(widget.aiIndexedIds.contains(audio.id) ? Icons.auto_awesome : Icons.auto_awesome_outlined, size: 18),
+                                      SizedBox(width: 8),
+                                      Text(widget.aiIndexedIds.contains(audio.id) ? 'AI sonucunu göster' : 'AI ile incele'),
+                                    ],
+                                  ),
+                                ),
+                              if (widget.onAiReanalyze != null && widget.aiIndexedIds.contains(audio.id))
+                                const PopupMenuItem(
+                                  value: 'ai_reanalyze',
+                                  child: Row(
+                                    children: [
+                                      Icon(Icons.refresh_rounded, size: 18),
+                                      SizedBox(width: 8),
+                                      Text('AI ile yeniden incele'),
                                     ],
                                   ),
                                 ),

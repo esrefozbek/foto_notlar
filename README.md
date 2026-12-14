@@ -33,9 +33,37 @@ ve dosya deposunda Base64 tutulmaz.
 AI sağlayıcı API anahtarları platformun güvenli deposunda saklanır. Eski
 sürümlerde SharedPreferences'ta bulunan anahtarlar, güvenli depoya başarıyla
 yazıldıktan sonra otomatik olarak buraya taşınır. PIN ayarlıysa otomatik kilit
-varsayılan olarak açıktır; Güvenlik & Kilit Ayarları'ndan hemen, 1, 5 veya 15
-dakika gecikmesi seçilebilir.
+varsayılan olarak açıktır; Güvenlik & Kilit Ayarları'nda dakika elle girilebilir
+veya slider ile yaklaşık ayarlanabilir. Aralık 0–1440 dakikadır; 0 hemen kilitler.
 
+## Arka plan görselleri
+
+Ana sayfa ve kilit/PIN ekranı arka planları ayrı ayrı ayarlanabilir. Görünüm
+ayarlarında opaklık ve sığdırma türüne ek olarak 3×3 odak noktası, önizlemede
+sürükleme ve yakınlaştırma, koyu/açık okunabilirlik katmanı, blur ve `contain`
+modunda bulanık dolgu seçenekleri bulunur. Ayarlar SharedPreferences'ta saklanır;
+eski sürümlerdeki üst/orta/alt dikey konum tercihleri yükleme sırasında korunur.
+Ana sayfa görselinin efektleri arşiv ve AI indeks ekranlarında da aynı uygulanır.
+
+## AI prompt kütüphanesi
+
+AI ayarlarında Prompt kütüphanesi üzerinden prompt eklenebilir, düzenlenebilir,
+silinebilir ve etkinleştirilebilir. İlk açılışta düzenlenebilir "Genel not
+analizi" varsayılan promptu kütüphaneye eklenir. Her prompt tüm içeriklere veya
+fotoğraf, video, PDF, ses ve metin belgesi kategorilerinden birine atanır. Etkin
+promptlar analiz sırasında nota ekli içerik türleriyle eşleştirilip Gemini ve
+OpenAI uyumlu sağlayıcıların talimatlarına eklenir. Birden fazla kategori
+eşleşirse uygun promptların tamamı uygulanır. AI servisi analiz promptlarını
+doğrudan içermez; talimatları yalnızca bu kütüphaneden alır. Kütüphane
+SharedPreferences'ta yerel olarak saklanır. Eski sürümdeki tek özel prompt,
+ilk yüklemede kütüphaneye taşınır ve varsayılan prompt, eski davranışı korumak
+için devre dışı başlatılır.
+
+AI motoru ayarlarında belirlenen etiket sayısı bütün etkin promptlara zorunlu
+talimat olarak eklenir; `ETİKETLER:` satırında tam bu sayıda etiket istenir.
+Prompt metninde `{keywordCount}` yer tutucusu kullanılırsa analiz sırasında
+gerçek ayar değeriyle değiştirilir. Prompt düzenleyicideki token düğmesi bunu
+imleç konumuna ekler; tokenı yazmak zorunlu değildir.
 ## Geliştirme
 
 ```shell

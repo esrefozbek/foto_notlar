@@ -3,10 +3,13 @@ import 'package:material_ui/material_ui.dart';
 import '../models/note.dart';
 import '../services/document_service.dart';
 import 'selection_indicator.dart';
+import 'ai_indexed_badge.dart';
+import 'rename_item_dialog.dart';
 
 class DocumentListWidget extends StatelessWidget {
   final List<DocumentItem> documents;
   final Function(int index) onDelete;
+  final Function(int index, String newName)? onRename;
   final Function(int index)? onTransfer;
   final Function(int index)? onShare;
   final Color? accentColor;
@@ -14,11 +17,15 @@ class DocumentListWidget extends StatelessWidget {
   final Set<String> selectedIds;
   final ValueChanged<int>? onItemLongPress;
   final ValueChanged<int>? onSelectionTap;
+  final ValueChanged<int>? onAiAction;
+  final ValueChanged<int>? onAiReanalyze;
+  final Set<String> aiIndexedIds;
 
   const DocumentListWidget({
     super.key,
     required this.documents,
     required this.onDelete,
+    this.onRename,
     this.onTransfer,
     this.onShare,
     this.accentColor,
@@ -26,6 +33,9 @@ class DocumentListWidget extends StatelessWidget {
     this.selectedIds = const {},
     this.onItemLongPress,
     this.onSelectionTap,
+    this.onAiAction,
+    this.onAiReanalyze,
+    this.aiIndexedIds = const {},
   });
 
   Color _getExtensionColor(String ext) {
@@ -67,6 +77,16 @@ class DocumentListWidget extends StatelessWidget {
       default:
         return Icons.insert_drive_file_rounded;
     }
+  }
+
+  Future<void> _showRenameDialog(BuildContext context, int index) async {
+    final newName = await showRenameItemDialog(
+      context: context,
+      title: 'Belge Adını Değiştir',
+      labelText: 'Belge Adı',
+      initialValue: documents[index].name,
+    );
+    if (newName != null) onRename?.call(index, newName);
   }
 
   @override
@@ -144,11 +164,14 @@ class DocumentListWidget extends StatelessWidget {
                         color: isSelected ? color : extColor,
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(
+                      child: Stack(clipBehavior: Clip.none, children: [Icon(
                         isSelected ? Icons.check_rounded : extIcon,
                         color: Colors.white,
                         size: 22,
                       ),
+                        if (aiIndexedIds.contains(doc.id))
+                          const Positioned(top: -4, right: -4, child: AiIndexedBadge(compact: true)),
+                      ])
                     ),
                     const SizedBox(width: 12),
 
@@ -219,7 +242,9 @@ class DocumentListWidget extends StatelessWidget {
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                         onSelected: (val) async {
-                          if (val == 'open') {
+                          if (val == 'rename') {
+                            await _showRenameDialog(context, index);
+                          } else if (val == 'open') {
                             final err = await DocumentService.openDocument(doc);
                             if (err != null && context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
@@ -232,6 +257,10 @@ class DocumentListWidget extends StatelessWidget {
                             onTransfer?.call(index);
                           } else if (val == 'share') {
                             onShare?.call(index);
+                          } else if (val == 'ai') {
+                            onAiAction?.call(index);
+                          } else if (val == 'ai_reanalyze') {
+                            onAiReanalyze?.call(index);
                           } else if (val == 'delete') {
                             onDelete(index);
                           }
@@ -247,6 +276,17 @@ class DocumentListWidget extends StatelessWidget {
                               ],
                             ),
                           ),
+                          if (onRename != null)
+                            const PopupMenuItem(
+                              value: 'rename',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.edit_outlined, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Yeniden Adlandır'),
+                                ],
+                              ),
+                            ),
                           if (onShare != null)
                             const PopupMenuItem(
                               value: 'share',
@@ -269,6 +309,37 @@ class DocumentListWidget extends StatelessWidget {
                                   ),
                                   SizedBox(width: 8),
                                   Text('Başka Nota Kopyala / Taşı'),
+                                ],
+                              ),
+                            ),
+                          if (onAiAction != null)
+                            PopupMenuItem(
+                              value: 'ai',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    aiIndexedIds.contains(doc.id)
+                                        ? Icons.auto_awesome
+                                        : Icons.auto_awesome_outlined,
+                                    size: 18,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    aiIndexedIds.contains(doc.id)
+                                        ? 'AI sonucunu göster'
+                                        : 'AI ile incele',
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (onAiReanalyze != null && aiIndexedIds.contains(doc.id))
+                            const PopupMenuItem(
+                              value: 'ai_reanalyze',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.refresh_rounded, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('AI ile yeniden incele'),
                                 ],
                               ),
                             ),

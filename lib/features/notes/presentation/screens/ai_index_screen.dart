@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../services/ai_service.dart';
 import '../../../../services/app_background_service.dart';
 import '../../../../services/note_storage.dart';
+import '../../../../widgets/app_background_image_layer.dart';
 import '../../../../widgets/mat_transparent.dart';
-import '../../../../widgets/note_file_image.dart';
 import '../../domain/entities/note.dart';
 
 enum _IndexFilter { all, online, offline }
@@ -71,8 +71,12 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
     return _notes.where((note) {
       final matchesFilter = switch (_filter) {
         _IndexFilter.all => true,
-        _IndexFilter.online => note.aiEngine != 'offline',
-        _IndexFilter.offline => note.aiEngine == 'offline',
+        _IndexFilter.online =>
+          (note.aiEngine != null && note.aiEngine != 'offline') ||
+          note.aiItemAnalyses.values.any((item) => item.engine != 'offline'),
+        _IndexFilter.offline =>
+          note.aiEngine == 'offline' ||
+          note.aiItemAnalyses.values.any((item) => item.engine == 'offline'),
       };
       if (!matchesFilter) return false;
       if (query.isEmpty) return true;
@@ -122,6 +126,8 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
     int totalKeywords = 0;
     for (final note in _notes) {
       totalKeywords += note.aiKeywords.length;
+      totalKeywords += note.aiItemAnalyses.values
+          .fold<int>(0, (sum, item) => sum + item.keywords.length);
     }
 
     final backgroundColor = theme.scaffoldBackgroundColor;
@@ -130,21 +136,9 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
       children: [
         ColoredBox(color: backgroundColor),
         if (_appBackgroundImagePath != null)
-          Opacity(
-            opacity: _backgroundSettings.opacity,
-            child: NoteFileImage(
-              path: _appBackgroundImagePath!,
-              fit: switch (_backgroundSettings.fit) {
-                'contain' => BoxFit.contain,
-                'fill' => BoxFit.fill,
-                _ => BoxFit.cover,
-              },
-              alignment: switch (_backgroundSettings.alignment) {
-                'top' => Alignment.topCenter,
-                'bottom' => Alignment.bottomCenter,
-                _ => Alignment.center,
-              },
-            ),
+          AppBackgroundImageLayer(
+            path: _appBackgroundImagePath!,
+            settings: _backgroundSettings,
           ),
         Scaffold(
           backgroundColor: _appBackgroundImagePath == null
@@ -154,7 +148,7 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
             backgroundColor: _appBackgroundImagePath == null
                 ? null
                 : Colors.transparent,
-            title: const Text('İndekslenmiş Kelimeler'),
+            title: const Text('AI Bilgi Haritası'),
             actions: [
               IconButton(
                 icon: const Icon(Icons.refresh),
@@ -401,7 +395,14 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
   Widget _buildNoteCard(Note note) {
     final theme = Theme.of(context);
     final isBusy = _reindexing.contains(note.id);
-    final isOffline = note.aiEngine == 'offline';
+    final hasNoteAnalysis =
+        (note.aiVisualSummary?.isNotEmpty ?? false) ||
+        (note.aiAudioTranscript?.isNotEmpty ?? false) ||
+        note.aiKeywords.isNotEmpty;
+    final isOffline = note.aiEngine == 'offline' ||
+        (note.aiEngine == null &&
+            note.aiItemAnalyses.isNotEmpty &&
+            note.aiItemAnalyses.values.every((item) => item.engine == 'offline'));
 
     return MatGlassPanel(
       radius: 16,
@@ -450,10 +451,26 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
                     : const Icon(Icons.refresh_rounded, size: 20),
                 onPressed: isBusy ? null : () => _reindexNote(note),
               ),
+              if (hasNoteAnalysis)
+                IconButton(
+                  tooltip: 'Notun AI sonucunu sil',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: isBusy ? null : () => _deleteNoteAnalysis(note),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                  color: theme.colorScheme.error,
+                ),
             ],
           ),
           if (note.aiVisualSummary != null &&
               note.aiVisualSummary!.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Notun genel yorumu',
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: theme.colorScheme.primary,
+              ),
+            ),
             const SizedBox(height: 4),
             Text(
               note.aiVisualSummary!,
@@ -475,6 +492,289 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
                   visualDensity: VisualDensity.compact,
                 );
               }).toList(),
+            ),
+          ],
+          if (note.aiItemAnalyses.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text(
+              'Eklerin AI incelemeleri',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...note.aiItemAnalyses.values.map(
+              (analysis) => _buildItemAnalysisCard(note, analysis, theme),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteNoteAnalysis(Note note) async {
+    final shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => MatTransparentAlertDialog(
+        title: const Text('Notun AI sonucunu sil?'),
+        content: const Text(
+          'Notun genel özeti ve anahtar kelimeleri silinecek. Eklerin ayrı AI analizleri korunur.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Vazgeç'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(
+              'Sil',
+              style: TextStyle(
+                color: Theme.of(dialogContext).colorScheme.error,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (shouldDelete != true) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final removed = await NoteStorage.updateNoteById(note.id, (storedNote) {
+        storedNote.aiVisualSummary = null;
+        storedNote.aiAudioTranscript = null;
+        storedNote.aiKeywords.clear();
+        storedNote.aiEngine = null;
+      });
+      if (!mounted) return;
+      if (!removed) throw StateError('Not artık bulunamadı.');
+      setState(() {
+        note.aiVisualSummary = null;
+        note.aiAudioTranscript = null;
+        note.aiKeywords.clear();
+        note.aiEngine = null;
+        if (!note.hasAiIndex) _notes.removeWhere((item) => item.id == note.id);
+      });
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Notun AI özeti ve etiketleri silindi.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('Not AI sonucu silinemedi: $error')),
+      );
+    }
+  }
+
+  Future<void> _deleteItemAnalysis(Note note, AiItemAnalysis analysis) async {
+    final shouldDelete = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => MatTransparentAlertDialog(
+        title: const Text('AI sonucunu sil?'),
+        content: Text(
+          '“${analysis.itemName}” analiz kaydı silinecek. Ekin kendisi korunur.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Vazgeç'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(
+              'Sil',
+              style: TextStyle(
+                color: Theme.of(dialogContext).colorScheme.error,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (shouldDelete != true) return;
+    final key = aiItemAnalysisKey(analysis.itemType, analysis.itemId);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final removed = await NoteStorage.updateNoteById(
+        note.id,
+        (storedNote) => storedNote.aiItemAnalyses.remove(key),
+      );
+      if (!mounted) return;
+      if (!removed) throw StateError('Not artık bulunamadı.');
+      setState(() {
+        note.aiItemAnalyses.remove(key);
+        if (!note.hasAiIndex) {
+          _notes.removeWhere((item) => item.id == note.id);
+        }
+      });
+      messenger.showSnackBar(
+        const SnackBar(content: Text('AI analiz kaydı silindi.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(content: Text('AI analiz kaydı silinemedi: $error')),
+      );
+    }
+  }
+
+  Future<void> _reindexItemAnalysis(Note note, AiItemAnalysis analysis) async {
+    final progressKey = 'item:${analysis.itemType}:${analysis.itemId}';
+    if (_reindexing.contains(progressKey)) return;
+    setState(() => _reindexing.add(progressKey));
+    try {
+      final updated = await AiService.reanalyzeItemAnalysis(note, analysis);
+      if (!mounted) return;
+      setState(() {
+        note.aiItemAnalyses[
+          aiItemAnalysisKey(updated.itemType, updated.itemId)
+        ] = updated;
+        _reindexing.remove(progressKey);
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _reindexing.remove(progressKey));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('AI yeniden incelemesi başarısız: $error')),
+      );
+    }
+  }
+  Widget _buildItemAnalysisCard(Note note, AiItemAnalysis analysis, ThemeData theme) {
+    final reindexKey = 'item:${analysis.itemType}:${analysis.itemId}';
+    final icon = switch (analysis.itemType) {
+      'image' => Icons.photo_outlined,
+      'video' => Icons.videocam_outlined,
+      'audio' => Icons.audiotrack_rounded,
+      _ => Icons.description_outlined,
+    };
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: (analysis.members.isNotEmpty
+                ? theme.colorScheme.primaryContainer
+                : theme.colorScheme.surfaceContainerHighest)
+            .withValues(alpha: analysis.members.isNotEmpty ? 0.55 : 0.45),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (analysis.members.isNotEmpty) ...[
+            Text(
+              'BİRLİKTE AI İNCELENEN EKLER',
+              style: TextStyle(
+                color: theme.colorScheme.primary,
+                fontSize: 10,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
+              ),
+            ),
+            const SizedBox(height: 7),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: analysis.members
+                  .map(
+                    (member) => Chip(
+                      avatar: Icon(
+                        switch (member.itemType) {
+                          'image' => Icons.photo_outlined,
+                          'video' => Icons.videocam_outlined,
+                          'audio' => Icons.audiotrack_rounded,
+                          _ => Icons.description_outlined,
+                        },
+                        size: 15,
+                        color: theme.colorScheme.primary,
+                      ),
+                      label: Text(
+                        member.itemName,
+                        style: TextStyle(
+                          color: theme.colorScheme.primary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      backgroundColor: theme.colorScheme.surface.withValues(
+                        alpha: 0.65,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 4),
+          ],
+          Row(
+            children: [
+              Icon(icon, size: 17, color: theme.colorScheme.primary),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  analysis.itemName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              Text(
+                analysis.engine.toUpperCase(),
+                style: TextStyle(
+                  fontSize: 9,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              IconButton(
+                tooltip: 'AI sonucunu sil',
+                visualDensity: VisualDensity.compact,
+                onPressed: _reindexing.contains(reindexKey)
+                    ? null
+                    : () => _deleteItemAnalysis(note, analysis),
+                icon: const Icon(Icons.delete_outline_rounded),
+                color: theme.colorScheme.error,
+              ),
+              IconButton(
+                tooltip: 'AI ile yeniden incele',
+                onPressed: _reindexing.contains(reindexKey)
+                    ? null
+                    : () => _reindexItemAnalysis(note, analysis),
+                icon: _reindexing.contains(reindexKey)
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.replay_rounded),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            analysis.summary,
+            style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+          ),
+          if (analysis.keywords.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 5,
+              runSpacing: 5,
+              children: analysis.keywords
+                  .map(
+                    (keyword) => Chip(
+                      label: Text(
+                        keyword,
+                        style: const TextStyle(fontSize: 10),
+                      ),
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  )
+                  .toList(),
             ),
           ],
         ],

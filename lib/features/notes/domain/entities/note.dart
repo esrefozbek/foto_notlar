@@ -355,6 +355,95 @@ String combineNoteTextBlocks(Iterable<NoteTextBlock> blocks) => blocks
     .join('\n\n');
 
 // ─── Note ─────────────────────────────────────────────────────────────────────
+String aiItemAnalysisKey(String itemType, String itemId) =>
+    '$itemType:$itemId';
+
+class AiItemReference {
+  const AiItemReference({
+    required this.itemType,
+    required this.itemId,
+    required this.itemName,
+  });
+
+  final String itemType;
+  final String itemId;
+  final String itemName;
+
+  Map<String, dynamic> toMap() => {
+    'itemType': itemType,
+    'itemId': itemId,
+    'itemName': itemName,
+  };
+
+  factory AiItemReference.fromMap(Map<String, dynamic> map) =>
+      AiItemReference(
+        itemType: map['itemType'] as String? ?? 'file',
+        itemId: map['itemId'] as String? ?? '',
+        itemName: map['itemName'] as String? ?? 'Öğe',
+      );
+}
+
+class AiItemAnalysis {
+  const AiItemAnalysis({
+    required this.itemType,
+    required this.itemId,
+    required this.itemName,
+    required this.summary,
+    required this.keywords,
+    required this.engine,
+    this.engineModel,
+    this.previewPath,
+    required this.analyzedAt,
+    this.members = const [],
+  });
+
+  final String itemType;
+  final String itemId;
+  final String itemName;
+  final String summary;
+  final List<String> keywords;
+  final String engine;
+  final String? engineModel;
+  final String? previewPath;
+  final DateTime analyzedAt;
+  final List<AiItemReference> members;
+
+  Map<String, dynamic> toMap() => {
+    'itemType': itemType,
+    'itemId': itemId,
+    'itemName': itemName,
+    'summary': summary,
+    'keywords': keywords,
+    'engine': engine,
+    'engineModel': engineModel,
+    'previewPath': previewPath,
+    'analyzedAt': analyzedAt.toIso8601String(),
+    'members': members.map((member) => member.toMap()).toList(),
+  };
+
+  factory AiItemAnalysis.fromMap(Map<String, dynamic> map) => AiItemAnalysis(
+    itemType: map['itemType'] as String? ?? 'file',
+    itemId: map['itemId'] as String? ?? '',
+    itemName: map['itemName'] as String? ?? 'Öğe',
+    summary: map['summary'] as String? ?? '',
+    keywords: List<String>.from(map['keywords'] as List? ?? const []),
+    engine: map['engine'] as String? ?? 'offline',
+    engineModel: map['engineModel'] as String?,
+    previewPath: map['previewPath'] as String?,
+    analyzedAt:
+        DateTime.tryParse(map['analyzedAt'] as String? ?? '') ??
+        DateTime.fromMillisecondsSinceEpoch(0),
+    members: (map['members'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (member) => AiItemReference.fromMap(
+            Map<String, dynamic>.from(member),
+          ),
+        )
+        .toList(),
+  );
+}
+
 /// A note and its local file references.
 class Note {
   final String id;
@@ -364,6 +453,7 @@ class Note {
   DateTime createdAt;
   DateTime updatedAt;
   List<String> imagesFilePaths;
+  Map<String, String> imageDisplayNames;
   String? coverThumbnailPath;
   String? backgroundImagePath;
   bool hideAppBackground;
@@ -392,6 +482,7 @@ class Note {
   String? aiVisualSummary;
   String? aiAudioTranscript;
   List<String> aiKeywords;
+  Map<String, AiItemAnalysis> aiItemAnalyses;
 
   /// Notu en son indeksleyen sağlayıcı (`gemini`, `openrouter`, `offline`).
   String? aiEngine;
@@ -404,6 +495,7 @@ class Note {
     required this.createdAt,
     required this.updatedAt,
     List<String>? imagesFilePaths,
+    Map<String, String>? imageDisplayNames,
     this.coverThumbnailPath,
     this.backgroundImagePath,
     this.hideAppBackground = false,
@@ -432,15 +524,18 @@ class Note {
     this.aiVisualSummary,
     this.aiAudioTranscript,
     List<String>? aiKeywords,
+    Map<String, AiItemAnalysis>? aiItemAnalyses,
     this.aiEngine,
   }) : imagesFilePaths = imagesFilePaths ?? [],
+       imageDisplayNames = imageDisplayNames ?? {},
        audios = audios ?? [],
        documents = documents ?? [],
        videos = videos ?? [],
        changeLogs = changeLogs ?? [],
        textBlocks = textBlocks ?? [],
        locations = locations ?? [],
-       aiKeywords = aiKeywords ?? [];
+       aiKeywords = aiKeywords ?? [],
+       aiItemAnalyses = aiItemAnalyses ?? {};
 
   bool get hasImages => imagesFilePaths.isNotEmpty;
   String? get firstImagePath =>
@@ -475,9 +570,11 @@ class Note {
   bool get hasAiIndex =>
       (aiVisualSummary != null && aiVisualSummary!.isNotEmpty) ||
       (aiAudioTranscript != null && aiAudioTranscript!.isNotEmpty) ||
-      aiKeywords.isNotEmpty;
+      aiKeywords.isNotEmpty ||
+      aiItemAnalyses.isNotEmpty;
   String get searchableAiText =>
-      '${aiVisualSummary ?? ''} ${aiAudioTranscript ?? ''} ${aiKeywords.join(' ')}'
+      '${aiVisualSummary ?? ''} ${aiAudioTranscript ?? ''} ${aiKeywords.join(' ')} '
+              '${aiItemAnalyses.values.map((item) => '${item.itemName} ${item.members.map((member) => member.itemName).join(' ')} ${item.summary} ${item.keywords.join(' ')}').join(' ')}'
           .toLowerCase();
 
   void ensureLegacyTextBlock() {
@@ -500,6 +597,7 @@ class Note {
     'createdAt': createdAt.toIso8601String(),
     'updatedAt': updatedAt.toIso8601String(),
     'imagesFilePaths': imagesFilePaths,
+    'imageDisplayNames': imageDisplayNames,
     'coverThumbnailPath': coverThumbnailPath,
     'backgroundImagePath': backgroundImagePath,
     'hideAppBackground': hideAppBackground,
@@ -528,6 +626,9 @@ class Note {
     'aiVisualSummary': aiVisualSummary,
     'aiAudioTranscript': aiAudioTranscript,
     'aiKeywords': aiKeywords,
+    'aiItemAnalyses': aiItemAnalyses.map(
+      (key, analysis) => MapEntry(key, analysis.toMap()),
+    ),
     'aiEngine': aiEngine,
   };
 
@@ -537,6 +638,12 @@ class Note {
     final imagePaths = map['imagesFilePaths'] != null
         ? List<String>.from(map['imagesFilePaths'])
         : <String>[];
+    final rawImageDisplayNames = map['imageDisplayNames'];
+    final imageDisplayNames = rawImageDisplayNames is Map
+        ? rawImageDisplayNames.map(
+            (key, value) => MapEntry(key.toString(), value.toString()),
+          )
+        : <String, String>{};
     final rawTextBlocks = map['textBlocks'];
     final textBlocks = rawTextBlocks is List
         ? rawTextBlocks.whereType<Map<String, dynamic>>().map((rawBlock) {
@@ -577,6 +684,16 @@ class Note {
         .map((item) => VideoItem.fromMap(item as Map<String, dynamic>))
         .toList();
 
+    final rawAiItemAnalyses = map['aiItemAnalyses'];
+    final aiItemAnalyses = rawAiItemAnalyses is Map
+        ? rawAiItemAnalyses.map(
+            (key, value) => MapEntry(
+              key.toString(),
+              AiItemAnalysis.fromMap(Map<String, dynamic>.from(value as Map)),
+            ),
+          )
+        : <String, AiItemAnalysis>{};
+
     // Konumlar
     final locations = (map['locations'] as List<dynamic>? ?? [])
         .whereType<Map<String, dynamic>>()
@@ -600,6 +717,7 @@ class Note {
       createdAt: DateTime.tryParse(map['createdAt'] ?? '') ?? DateTime.now(),
       updatedAt: DateTime.tryParse(map['updatedAt'] ?? '') ?? DateTime.now(),
       imagesFilePaths: imagePaths,
+      imageDisplayNames: imageDisplayNames,
       coverThumbnailPath: map['coverThumbnailPath'] as String?,
       backgroundImagePath: map['backgroundImagePath'] as String?,
       hideAppBackground: map['hideAppBackground'] as bool? ?? false,
@@ -638,6 +756,7 @@ class Note {
       aiKeywords: map['aiKeywords'] != null
           ? List<String>.from(map['aiKeywords'])
           : [],
+      aiItemAnalyses: aiItemAnalyses,
     );
   }
 

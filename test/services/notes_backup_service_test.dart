@@ -30,6 +30,12 @@ void main() {
         'backup-source-image',
         [1, 2, 3, 4, 5],
       );
+      final backgroundImage = await NoteFileStorage.saveAttachment(
+        'app_settings/backgrounds',
+        'png',
+        'backup-source-background',
+        [6, 7, 8, 9],
+      );
       final note = Note(
         id: 'backup-note',
         title: 'Private note',
@@ -37,6 +43,7 @@ void main() {
         createdAt: DateTime(2025, 1, 2),
         updatedAt: DateTime(2025, 1, 3),
         imagesFilePaths: [attachment],
+        backgroundImagePath: backgroundImage,
         coverThumbnailPath: attachment,
         textBlocks: [
           NoteTextBlock(
@@ -70,6 +77,11 @@ void main() {
       expect(restored.textBlocks.single.textColorValue, 0xFF654321);
       expect(restored.imagesFilePaths, hasLength(1));
       expect(restored.coverThumbnailPath, restored.imagesFilePaths.single);
+      expect(restored.backgroundImagePath, isNot(backgroundImage));
+      expect(
+        await File(restored.backgroundImagePath!).readAsBytes(),
+        [6, 7, 8, 9],
+      );
       expect(await File(restored.imagesFilePaths.single).readAsBytes(), [
         1,
         2,

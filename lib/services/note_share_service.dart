@@ -78,7 +78,13 @@ class NoteShareService {
     final names = <String, String>{};
 
     for (final path in note.imagesFilePaths) {
-      if (path.trim().isNotEmpty) paths.add(path);
+      if (path.trim().isNotEmpty) {
+        paths.add(path);
+        final displayName = note.imageDisplayNames[path]?.trim();
+        if (displayName != null && displayName.isNotEmpty) {
+          names[path] = displayName;
+        }
+      }
     }
     for (final audio in note.audios) {
       if (audio.filePath.trim().isEmpty) continue;

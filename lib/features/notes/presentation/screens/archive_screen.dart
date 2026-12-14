@@ -6,6 +6,7 @@ import '../../domain/entities/note.dart';
 import '../../../../core/providers.dart';
 import '../../../../services/alarm_service.dart';
 import '../../../../services/app_background_service.dart';
+import '../../../../widgets/app_background_image_layer.dart';
 import '../../../../widgets/mat_transparent.dart';
 import '../../../../widgets/note_file_image.dart';
 
@@ -97,21 +98,9 @@ class _ArchiveScreenState extends ConsumerState<ArchiveScreen> {
       children: [
         ColoredBox(color: backgroundColor),
         if (_appBackgroundImagePath != null)
-          Opacity(
-            opacity: _backgroundSettings.opacity,
-            child: NoteFileImage(
-              path: _appBackgroundImagePath!,
-              fit: switch (_backgroundSettings.fit) {
-                'contain' => BoxFit.contain,
-                'fill' => BoxFit.fill,
-                _ => BoxFit.cover,
-              },
-              alignment: switch (_backgroundSettings.alignment) {
-                'top' => Alignment.topCenter,
-                'bottom' => Alignment.bottomCenter,
-                _ => Alignment.center,
-              },
-            ),
+          AppBackgroundImageLayer(
+            path: _appBackgroundImagePath!,
+            settings: _backgroundSettings,
           ),
         Scaffold(
           backgroundColor: _appBackgroundImagePath == null
