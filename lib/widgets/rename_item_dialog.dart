@@ -11,6 +11,7 @@ Future<String?> showRenameItemDialog({
 }) {
   return showDialog<String>(
     context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.24),
     builder: (_) => _RenameItemDialog(
       title: title,
       labelText: labelText,
@@ -56,20 +57,55 @@ class _RenameItemDialogState extends State<_RenameItemDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return MatTransparentAlertDialog(
-      title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: InputDecoration(labelText: widget.labelText),
-        onSubmitted: (_) => _submit(),
+      title: Row(
+        children: [
+          Icon(Icons.drive_file_rename_outline_rounded, color: colors.primary),
+          const SizedBox(width: 10),
+          Expanded(child: Text(widget.title)),
+        ],
+      ),
+      content: SizedBox(
+        width: 360,
+        child: TextField(
+          controller: _controller,
+          autofocus: true,
+          textInputAction: TextInputAction.done,
+          decoration: InputDecoration(
+            labelText: widget.labelText,
+            filled: true,
+            fillColor: colors.surfaceContainerHighest.withValues(alpha: 0.35),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 14,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.2)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(16),
+              borderSide: BorderSide(color: colors.primary, width: 1.5),
+            ),
+          ),
+          onSubmitted: (_) => _submit(),
+        ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Vazgeç'),
         ),
-        ElevatedButton(onPressed: _submit, child: const Text('Kaydet')),
+        FilledButton.icon(
+          onPressed: _submit,
+          icon: const Icon(Icons.check_rounded),
+          label: const Text('Kaydet'),
+        ),
       ],
     );
   }

@@ -638,10 +638,15 @@ class AiService {
       ),
       hasAudio: note.hasAudio,
       hasTextDocument: note.documents.any(
-        (document) =>
-            const ['txt', 'csv', 'md', 'json', 'xml', 'html', 'log'].contains(
-              document.extension.toLowerCase(),
-            ),
+        (document) => const [
+          'txt',
+          'csv',
+          'md',
+          'json',
+          'xml',
+          'html',
+          'log',
+        ].contains(document.extension.toLowerCase()),
       ),
     );
     final noteText = [
@@ -992,16 +997,6 @@ class AiService {
       );
     }
 
-    debugPrint('\n🤖 --- AI ANALİZ SONUCU (${engine.toUpperCase()}) ---');
-    debugPrint('📄 Not Başlığı: $noteTitle');
-    debugPrint('🤖 Model: $modelId');
-    debugPrint('📝 Özet: $summary');
-    debugPrint('🏷️  Seçilen Etiketler (${keywords.toSet().length} adet):');
-    for (var kw in keywords.toSet()) {
-      debugPrint('   - $kw');
-    }
-    debugPrint('---------------------------------\n');
-
     _logIndexedItem(
       note: note,
       noteTitle: noteTitle,
@@ -1230,10 +1225,15 @@ class AiService {
       ),
       hasAudio: note.hasAudio,
       hasTextDocument: note.documents.any(
-        (document) =>
-            const ['txt', 'csv', 'md', 'json', 'xml', 'html', 'log'].contains(
-              document.extension.toLowerCase(),
-            ),
+        (document) => const [
+          'txt',
+          'csv',
+          'md',
+          'json',
+          'xml',
+          'html',
+          'log',
+        ].contains(document.extension.toLowerCase()),
       ),
     );
     final textContent = <Map<String, dynamic>>[
@@ -1527,10 +1527,14 @@ class AiService {
         ? 'İçerik: ${detectedKeywords.take(6).join(', ')}'
         : 'Yerel içerik analizi tamamlandı';
 
-    debugPrint('\n🤖 --- AI ANALİZ SONUCU (OFFLINE) ---');
-    debugPrint('📄 Not Başlığı: ${note.title}');
-    debugPrint('🏷️  Seçilen Etiketler: ${detectedKeywords.toList()}');
-    debugPrint('--------------------------------------\n');
+    _logIndexedItem(
+      note: note,
+      noteTitle: note.title,
+      engine: 'offline',
+      modelId: 'yerel sözlük',
+      summary: summary,
+      keywords: detectedKeywords.toList(),
+    );
 
     return AiAnalysisResult(
       visualSummary: summary,
@@ -1554,27 +1558,43 @@ class AiService {
 
     var online = 0;
     var offline = 0;
+    final digest = <String>[];
 
     for (int i = 0; i < notes.length; i++) {
       final note = notes[i];
 
       // Zorla yeniden indeksleme için hasAiIndex kontrolü kaldırıldı
-      debugPrint('🔄 İşleniyor (${i + 1}/${notes.length}): ${note.title}');
+      debugPrint(
+        '🔄 İşleniyor (${i + 1}/${notes.length}): '
+        '"${note.title}" • ${_describeNoteItems(note)}',
+      );
       final result = await analyzeNote(note);
       note.aiVisualSummary = result.visualSummary;
       note.aiAudioTranscript = result.audioTranscript;
       note.aiKeywords = result.keywords;
       note.aiEngine = result.engine;
 
-      if (result.engine == 'gemini') {
+      final isOnline = result.engine != 'offline';
+      if (isOnline) {
         online++;
       } else {
         offline++;
       }
 
+      digest.add(
+        '   ${isOnline ? '🌐' : '📴'} "${note.title}" — '
+        '${result.engine}'
+        '${result.engineModel == null ? '' : ' • ${result.engineModel}'}'
+        ' • ${result.keywords.length} kelime',
+      );
+
       onProgress(i + 1, notes.length);
     }
 
+    debugPrint('📋 İndeksleme özeti (öğe → motor → kelime sayısı):');
+    for (final line in digest) {
+      debugPrint(line);
+    }
     debugPrint(
       '✅ İndeksleme tamamlandı. Çevrimiçi: $online, çevrimdışı: $offline',
     );
@@ -1624,6 +1644,7 @@ class AiService {
       itemName: previous.itemName,
     );
   }
+
   /// Tek bir eki analiz eder; diğer ekler bu isteğe dahil edilmez.
   static Future<AiItemAnalysis> indexSingleItem(
     Note note, {
@@ -1697,14 +1718,17 @@ class AiService {
     if (items.length < 2) {
       throw ArgumentError('Birlikte analiz için en az iki ek seçin.');
     }
-    final itemIds = items.map((item) => '${item.itemType}:${item.itemId}').toSet();
+    final itemIds = items
+        .map((item) => '${item.itemType}:${item.itemId}')
+        .toSet();
     final expectedIds = <String>{
       ...note.imagesFilePaths.map((id) => 'image:$id'),
       ...note.audios.map((item) => 'audio:${item.id}'),
       ...note.documents.map((item) => 'document:${item.id}'),
       ...note.videos.map((item) => 'video:${item.id}'),
     };
-    if (itemIds.length != items.length || !itemIds.every(expectedIds.contains)) {
+    if (itemIds.length != items.length ||
+        !itemIds.every(expectedIds.contains)) {
       throw StateError('Seçilen eklerden biri notta artık bulunmuyor.');
     }
 
@@ -1732,7 +1756,8 @@ class AiService {
           .toList(),
     );
     final result = await analyzeNote(selectedNote);
-    final groupId = analysisId ?? DateTime.now().microsecondsSinceEpoch.toString();
+    final groupId =
+        analysisId ?? DateTime.now().microsecondsSinceEpoch.toString();
     final analysis = AiItemAnalysis(
       itemType: 'group',
       itemId: groupId,

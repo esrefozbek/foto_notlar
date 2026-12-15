@@ -32,14 +32,44 @@ class _BackupPasswordDialogState extends State<BackupPasswordDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    InputDecoration passwordDecoration(String label, {Widget? suffixIcon}) =>
+        InputDecoration(
+          labelText: label,
+          suffixIcon: suffixIcon,
+          isDense: true,
+          filled: true,
+          fillColor: colors.surface.withValues(alpha: 0.42),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 12,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(
+              color: colors.outlineVariant.withValues(alpha: 0.35),
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(
+              color: colors.outlineVariant.withValues(alpha: 0.35),
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide(color: colors.primary, width: 1.4),
+          ),
+        );
     return MatTransparentAlertDialog(
       title: Text(
         widget.confirmPassword
             ? 'Şifreli yedek oluştur'
             : 'Yedek parolasını gir',
       ),
+      contentPadding: const EdgeInsets.fromLTRB(20, 10, 20, 4),
       content: SizedBox(
-        width: 380,
+        width: 340,
         child: Form(
           key: _formKey,
           child: SingleChildScrollView(
@@ -56,8 +86,8 @@ class _BackupPasswordDialogState extends State<BackupPasswordDialog> {
                   onFieldSubmitted: (_) {
                     if (!widget.confirmPassword) _submit();
                   },
-                  decoration: InputDecoration(
-                    labelText: 'Parola',
+                  decoration: passwordDecoration(
+                    'Parola',
                     suffixIcon: IconButton(
                       tooltip: _obscurePassword
                           ? 'Parolayı göster'
@@ -90,9 +120,7 @@ class _BackupPasswordDialogState extends State<BackupPasswordDialog> {
                     obscureText: _obscurePassword,
                     textInputAction: TextInputAction.done,
                     onFieldSubmitted: (_) => _submit(),
-                    decoration: const InputDecoration(
-                      labelText: 'Parolayı tekrar girin',
-                    ),
+                    decoration: passwordDecoration('Parolayı tekrar girin'),
                     validator: (value) {
                       if (value != _passwordController.text) {
                         return 'Parolalar eşleşmiyor.';

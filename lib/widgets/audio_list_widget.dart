@@ -9,6 +9,8 @@ import '../models/note.dart';
 import 'rename_item_dialog.dart';
 import 'selection_indicator.dart';
 import 'ai_indexed_badge.dart';
+import 'ai_glow_border.dart';
+import 'glass_popup_menu.dart';
 
 class AudioListWidget extends StatefulWidget {
   final List<AudioItem> audios;
@@ -25,6 +27,9 @@ class AudioListWidget extends StatefulWidget {
   final ValueChanged<int>? onAiReanalyze;
   final Set<String> aiIndexedIds;
 
+  /// AI isteği şu anda bu öğeler için çalışıyor; kenarlarında ışık döner.
+  final Set<String> aiBusyIds;
+
   const AudioListWidget({
     super.key,
     required this.audios,
@@ -40,6 +45,7 @@ class AudioListWidget extends StatefulWidget {
     this.onAiAction,
     this.onAiReanalyze,
     this.aiIndexedIds = const {},
+    this.aiBusyIds = const {},
   });
 
   @override
@@ -175,6 +181,7 @@ class _AudioListWidgetState extends State<AudioListWidget> {
           itemBuilder: (context, index) {
             final audio = widget.audios[index];
             final isSelected = widget.selectedIds.contains(audio.id);
+            final aiBusy = widget.aiBusyIds.contains(audio.id);
             final isCurrent = _currentlyPlayingId == audio.id;
             final isPlaying = isCurrent && _playerState == PlayerState.playing;
 
@@ -190,7 +197,10 @@ class _AudioListWidgetState extends State<AudioListWidget> {
               onTap: widget.selectionMode
                   ? () => widget.onSelectionTap?.call(index)
                   : null,
-              child: Container(
+              child: AiGlowBorder(
+                busy: aiBusy,
+                borderRadius: 14,
+                child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 8,
@@ -267,10 +277,14 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                                       ),
                                     ),
                                   ),
-                                  if (widget.aiIndexedIds.contains(audio.id))
-                                    const Padding(
-                                      padding: EdgeInsets.only(left: 5),
-                                      child: AiIndexedBadge(compact: true),
+                                  if (widget.aiIndexedIds.contains(audio.id) ||
+                                      aiBusy)
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 5),
+                                      child: AiIndexedBadge(
+                                        compact: true,
+                                        busy: aiBusy,
+                                      ),
                                     ),
                                 ],
                               ),
@@ -305,7 +319,7 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                             accentColor: color,
                           )
                         else
-                          PopupMenuButton<String>(
+                          GlassPopupMenuButton<String>(
                             icon: Icon(
                               Icons.more_vert,
                               size: 20,
@@ -441,6 +455,7 @@ class _AudioListWidgetState extends State<AudioListWidget> {
                       ),
                   ],
                 ),
+              ),
               ),
             );
           },

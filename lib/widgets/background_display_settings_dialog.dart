@@ -12,11 +12,13 @@ class BackgroundDisplaySettingsDialog extends StatefulWidget {
     required this.imagePath,
     required this.isLockScreen,
     required this.initialSettings,
+    this.title,
   });
 
   final String? imagePath;
   final bool isLockScreen;
   final BackgroundDisplaySettings initialSettings;
+  final String? title;
 
   @override
   State<BackgroundDisplaySettingsDialog> createState() =>
@@ -120,9 +122,9 @@ class _BackgroundDisplaySettingsDialogState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    widget.isLockScreen
+                    widget.title ?? (widget.isLockScreen
                         ? 'Kilit ekranı görünümü'
-                        : 'Ana sayfa görünümü',
+                        : 'Ana sayfa görünümü'),
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: 16),

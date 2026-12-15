@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/ai_prompt_library.dart';
+import 'glass_popup_menu.dart';
 import 'mat_transparent.dart';
 
 class AiPromptLibraryDialog extends StatefulWidget {
@@ -59,103 +60,111 @@ class _AiPromptLibraryDialogState extends State<AiPromptLibraryDialog> {
         data: _promptLibraryTheme(dialogContext),
         child: StatefulBuilder(
           builder: (context, setDialogState) => MatTransparentAlertDialog(
-          title: Text(existing == null ? 'Yeni prompt' : 'Prompt’u düzenle'),
-          content: SizedBox(
-            width: 460,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameController,
-                    decoration: const InputDecoration(labelText: 'Prompt adı'),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<AiPromptCategory>(
-                    initialValue: category,
-                    dropdownColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(14),
-                    decoration: const InputDecoration(labelText: 'İçerik türü'),
-                    items: AiPromptCategory.values
-                        .map(
-                          (value) => DropdownMenuItem(
-                            value: value,
-                            child: Text(_categoryLabel(value)),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (value) {
-                      if (value != null) setDialogState(() => category = value);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: contentController,
-                    minLines: 5,
-                    maxLines: 9,
-                    decoration: const InputDecoration(
-                      labelText: 'Talimat',
-                      hintText:
-                          'Bu içerik türü analiz edilirken uygulanacak...',
-                      alignLabelWithHint: true,
+            title: Text(existing == null ? 'Yeni prompt' : 'Prompt’u düzenle'),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: nameController,
+                      decoration: const InputDecoration(
+                        labelText: 'Prompt adı',
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      TextButton.icon(
-                        onPressed: insertKeywordCount,
-                        icon: const Icon(Icons.tag_rounded, size: 16),
-                        label: const Text('Etiket sayısı tokenı ekle'),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<AiPromptCategory>(
+                      initialValue: category,
+                      dropdownColor: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(14),
+                      decoration: const InputDecoration(
+                        labelText: 'İçerik türü',
                       ),
-                      Text(
-                        'Etiket adedi otomatik uygulanır; istersen '
-                        '${AiPromptLibrary.keywordCountPlaceholder} yazıp analiz ayarındaki sayıyı metne de ekleyebilirsin.',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: Theme.of(context)
-                              .colorScheme
-                              .onSurfaceVariant
-                              .withValues(alpha: 0.82),
+                      items: AiPromptCategory.values
+                          .map(
+                            (value) => DropdownMenuItem(
+                              value: value,
+                              child: Text(_categoryLabel(value)),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (value) {
+                        if (value != null) {
+                          setDialogState(() => category = value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: contentController,
+                      minLines: 5,
+                      maxLines: 9,
+                      decoration: const InputDecoration(
+                        labelText: 'Talimat',
+                        hintText:
+                            'Bu içerik türü analiz edilirken uygulanacak...',
+                        alignLabelWithHint: true,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        TextButton.icon(
+                          onPressed: insertKeywordCount,
+                          icon: const Icon(Icons.tag_rounded, size: 16),
+                          label: const Text('Etiket sayısı tokenı ekle'),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                        Text(
+                          'Etiket adedi otomatik uygulanır; istersen '
+                          '${AiPromptLibrary.keywordCountPlaceholder} yazıp analiz ayarındaki sayıyı metne de ekleyebilirsin.',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant
+                                .withValues(alpha: 0.82),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Vazgeç'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  final name = nameController.text.trim();
+                  final content = contentController.text.trim();
+                  if (name.isEmpty || content.isEmpty) return;
+                  Navigator.pop(
+                    dialogContext,
+                    AiPromptTemplate(
+                      id:
+                          existing?.id ??
+                          DateTime.now().microsecondsSinceEpoch.toString(),
+                      name: name,
+                      content: content,
+                      category: category,
+                      enabled: existing?.enabled ?? true,
+                    ),
+                  );
+                },
+                child: const Text('Kaydet'),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Vazgeç'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final name = nameController.text.trim();
-                final content = contentController.text.trim();
-                if (name.isEmpty || content.isEmpty) return;
-                Navigator.pop(
-                  dialogContext,
-                  AiPromptTemplate(
-                    id:
-                        existing?.id ??
-                        DateTime.now().microsecondsSinceEpoch.toString(),
-                    name: name,
-                    content: content,
-                    category: category,
-                    enabled: existing?.enabled ?? true,
-                  ),
-                );
-              },
-              child: const Text('Kaydet'),
-            ),
-          ],
         ),
-      ),
       ),
     );
     nameController.dispose();
@@ -193,19 +202,19 @@ class _AiPromptLibraryDialogState extends State<AiPromptLibraryDialog> {
       builder: (context) => Theme(
         data: _promptLibraryTheme(context),
         child: MatTransparentAlertDialog(
-        title: const Text('Prompt silinsin mi?'),
-        content: Text('“${prompt.name}” prompt’u kütüphaneden kaldırılacak.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Vazgeç'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Sil'),
-          ),
-        ],
-      ),
+          title: const Text('Prompt silinsin mi?'),
+          content: Text('“${prompt.name}” prompt’u kütüphaneden kaldırılacak.'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Vazgeç'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Sil'),
+            ),
+          ],
+        ),
       ),
     );
     if (confirmed == true) {
@@ -217,68 +226,59 @@ class _AiPromptLibraryDialogState extends State<AiPromptLibraryDialog> {
   Widget build(BuildContext context) => Theme(
     data: _promptLibraryTheme(context),
     child: MatTransparentAlertDialog(
-    title: const Text('Prompt kütüphanesi'),
-    content: SizedBox(
-      width: MediaQuery.sizeOf(context).width * 0.82,
-      height: MediaQuery.sizeOf(context).height * 0.58,
-      child: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _prompts.isEmpty
-          ? const Center(
-              child: Text('Henüz prompt yok. İlk prompt’unu ekleyebilirsin.'),
-            )
-          : ListView.separated(
-              itemCount: _prompts.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final prompt = _prompts[index];
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(prompt.name),
-                  subtitle: Text(
-                    '${_categoryLabel(prompt.category)} · ${prompt.content}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  leading: Switch(
-                    value: prompt.enabled,
-                    onChanged: (value) => _toggle(prompt, value),
-                  ),
-                  trailing: PopupMenuButton<String>(
-                    color: Theme.of(context).colorScheme.surfaceContainerHigh
-                        .withValues(alpha: 0.96),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(
-                        color: Theme.of(context).colorScheme.outline
-                            .withValues(alpha: 0.24),
-                      ),
+      title: const Text('Prompt kütüphanesi'),
+      content: SizedBox(
+        width: MediaQuery.sizeOf(context).width * 0.82,
+        height: MediaQuery.sizeOf(context).height * 0.58,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _prompts.isEmpty
+            ? const Center(
+                child: Text('Henüz prompt yok. İlk prompt’unu ekleyebilirsin.'),
+              )
+            : ListView.separated(
+                itemCount: _prompts.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, index) {
+                  final prompt = _prompts[index];
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(prompt.name),
+                    subtitle: Text(
+                      '${_categoryLabel(prompt.category)} · ${prompt.content}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    onSelected: (action) {
-                      if (action == 'edit') _edit(prompt);
-                      if (action == 'delete') _delete(prompt);
-                    },
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: 'edit', child: Text('Düzenle')),
-                      PopupMenuItem(value: 'delete', child: Text('Sil')),
-                    ],
-                  ),
-                );
-              },
-            ),
+                    leading: Switch(
+                      value: prompt.enabled,
+                      onChanged: (value) => _toggle(prompt, value),
+                    ),
+                    trailing: GlassPopupMenuButton<String>(
+                      onSelected: (action) {
+                        if (action == 'edit') _edit(prompt);
+                        if (action == 'delete') _delete(prompt);
+                      },
+                      itemBuilder: (context) => const [
+                        PopupMenuItem(value: 'edit', child: Text('Düzenle')),
+                        PopupMenuItem(value: 'delete', child: Text('Sil')),
+                      ],
+                    ),
+                  );
+                },
+              ),
+      ),
+      actions: [
+        TextButton.icon(
+          onPressed: () => _edit(),
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Prompt ekle'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Kapat'),
+        ),
+      ],
     ),
-    actions: [
-      TextButton.icon(
-        onPressed: () => _edit(),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Prompt ekle'),
-      ),
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Kapat'),
-      ),
-    ],
-  ),
   );
 }
 

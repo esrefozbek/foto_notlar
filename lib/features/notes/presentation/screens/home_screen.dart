@@ -18,6 +18,7 @@ import '../../data/datasources/local/note_file_storage.dart';
 import '../../../../core/providers.dart';
 import '../../../../services/alarm_service.dart';
 import '../../../../services/app_background_service.dart';
+import '../../../../services/bottom_bar_shadow_controller.dart';
 import '../../../../services/glass_settings_controller.dart';
 import '../../../../services/note_storage.dart';
 import '../../../../services/note_share_service.dart';
@@ -33,6 +34,7 @@ import '../../../../widgets/app_background_image_layer.dart';
 import '../../../../widgets/background_display_settings_dialog.dart';
 import '../../../../widgets/app_theme_settings_dialog.dart';
 import '../../../../widgets/backup_password_dialog.dart';
+import '../../../../widgets/bottom_bar_shadow_studio.dart';
 import '../../../../widgets/frosted_glass_settings_dialog.dart';
 import '../../../../widgets/location_picker_widget.dart';
 import '../../../../widgets/mat_transparent.dart';
@@ -62,9 +64,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   bool _isGridView = true;
   bool _isReorderMode = false;
   bool _isSearchVisible = false;
+  bool _isTestingAiConnection = false;
   bool _useUniformListCardHeight = false;
   double _bottomBarOpacity = 0.94;
-  double _bottomBarShadow = 0.18;
   int? _bottomBarColorValue;
 
   String _searchQuery = '';
@@ -174,18 +176,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     setState(() {
       _bottomBarOpacity =
           preferences.getDouble('home_bottom_bar_opacity') ?? 0.94;
-      _bottomBarShadow =
-          preferences.getDouble('home_bottom_bar_shadow') ?? 0.18;
       _bottomBarColorValue = preferences.getInt('home_bottom_bar_color');
     });
   }
 
   Future<void> _showBarAppearanceSettings() async {
     var bottomBarOpacity = _bottomBarOpacity;
-    var bottomBarShadow = _bottomBarShadow;
     var bottomBarColorValue = _bottomBarColorValue;
 
-    final result = await showDialog<(double, double, int?)>(
+    final result = await showDialog<(double, int?)>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.2),
       builder: (dialogContext) => StatefulBuilder(
@@ -254,18 +253,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       onChanged: (value) =>
                           setDialogState(() => bottomBarOpacity = value),
                     ),
-                    Text(
-                      'Üst kenar gölgesi: ${(bottomBarShadow * 100).round()}%',
+                    const SizedBox(height: 8),
+                    ListenableBuilder(
+                      listenable: BottomBarShadowController.instance,
+                      builder: (context, _) {
+                        final shadow =
+                            BottomBarShadowController.instance.settings;
+                        return Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.blur_on_rounded),
+                            title: const Text('Gölge stüdyosu'),
+                            subtitle: Text(_bottomBarShadowSummary(shadow)),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                            onTap: () async {
+                              await showBottomBarShadowStudio(
+                                context,
+                                initialSettings: shadow,
+                              );
+                            },
+                          ),
+                        );
+                      },
                     ),
-                    Slider(
-                      value: bottomBarShadow,
-                      min: 0,
-                      max: 0.5,
-                      divisions: 10,
-                      onChanged: (value) =>
-                          setDialogState(() => bottomBarShadow = value),
-                    ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
@@ -277,7 +289,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         FilledButton(
                           onPressed: () => Navigator.pop(dialogContext, (
                             bottomBarOpacity,
-                            bottomBarShadow,
                             bottomBarColorValue,
                           )),
                           child: const Text('Uygula'),
@@ -296,18 +307,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (result == null || !mounted) return;
     final preferences = await SharedPreferences.getInstance();
     await preferences.setDouble('home_bottom_bar_opacity', result.$1);
-    await preferences.setDouble('home_bottom_bar_shadow', result.$2);
-    if (result.$3 == null) {
+    if (result.$2 == null) {
       await preferences.remove('home_bottom_bar_color');
     } else {
-      await preferences.setInt('home_bottom_bar_color', result.$3!);
+      await preferences.setInt('home_bottom_bar_color', result.$2!);
     }
     if (!mounted) return;
     setState(() {
       _bottomBarOpacity = result.$1;
-      _bottomBarShadow = result.$2;
-      _bottomBarColorValue = result.$3;
+      _bottomBarColorValue = result.$2;
     });
+  }
+
+  String _bottomBarShadowSummary(BottomBarShadowSettings shadow) {
+    if (!shadow.enabled) return 'Gölge kapalı';
+    final color = shadow.colorValue == null
+        ? 'tema rengi'
+        : '#${shadow.colorValue!.toRadixString(16).toUpperCase().padLeft(8, '0')}';
+    return 'Opaklık %${(shadow.opacity * 100).round()} • '
+        'Bulanıklık ${shadow.blurRadius.round()} px • '
+        'Yayılma ${shadow.spreadRadius.round()} px • '
+        'Kayma ${shadow.offsetX.round()}, ${shadow.offsetY.round()} • $color';
   }
 
   Future<void> _loadAppBackground() async {
@@ -495,10 +515,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
-  /// Dar ekranlarda eylemler ekran dışına taşmasın diye esnek buton.
-  ///
-  /// Butonlar `Expanded` ile paylaşılan genişliğe sığar; etiket tek satırda
-  /// kalır ve taşarsa üç nokta ile kısalır.
   Widget _backgroundActionButton({
     required IconData icon,
     required String label,
@@ -807,7 +823,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       }
       freshNotes.insert(0, newNote);
       await ref.read(notesProvider.notifier).saveAll(freshNotes);
-
     }
     if (!mounted) return;
     _sortNotes(freshNotes);
@@ -856,7 +871,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     if (updatedNote != null && !freshNotes.any((n) => n.id == updatedNote.id)) {
       freshNotes.insert(0, updatedNote);
       await ref.read(notesProvider.notifier).saveAll(freshNotes);
-
     }
     if (!mounted) return;
     _sortNotes(freshNotes);
@@ -1138,6 +1152,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         ),
       );
       if (source == null) return;
+
       List<XFile> files;
       if (source == ImageSource.gallery) {
         files = await _picker.pickMultiImage(
@@ -1152,8 +1167,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           maxHeight: 1280,
           imageQuality: 85,
         );
-        files = [?file];
+        files = file != null
+            ? [file]
+            : []; // DÜZELTİLDİ: Geçersiz [?file] sözdizimi düzeltildi
       }
+
       if (files.isNotEmpty) {
         final now = DateTime.now();
         final imagePaths = <String>[];
@@ -1259,6 +1277,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
       final videos = <VideoItem>[];
       var duplicateCount = 0;
+
       if (source == 'camera') {
         final file = await _picker.pickVideo(source: ImageSource.camera);
         if (file != null) {
@@ -1277,43 +1296,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           }
         }
       } else {
+        // DÜZELTİLDİ: file_picker v12+ API'sine uygun olarak FilePicker.pickFiles kullanıldı
         final files = await FilePicker.pickFiles(
           type: source == 'gallery' ? FileType.video : FileType.custom,
           allowedExtensions: source == 'file'
               ? ['mp4', 'mov', 'avi', 'mkv', 'webm', '3gp']
               : null,
         );
-        for (final file in files) {
-          final knownSize = await file.length();
-          if (kIsWeb && (knownSize ?? 0) > 4 * 1024 * 1024) {
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text(
-                    'Web tarayıcısında video sınırı 4 MB. Büyük videoları Android uygulamasında ekleyin.',
+
+        if (files.isNotEmpty) {
+          for (final file in files) {
+            // DÜZELTİLDİ: file.size yerine await file.length() kullanıldı
+            final knownSize = (await file.length()) ?? 0;
+
+            if (kIsWeb && knownSize > 4 * 1024 * 1024) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Web tarayıcısında video sınırı 4 MB. Büyük videoları Android uygulamasında ekleyin.',
+                    ),
                   ),
-                ),
-              );
+                );
+              }
+              continue;
             }
-            continue;
-          }
-          final bytes = kIsWeb || file.path == null
-              ? await file.readAsBytes()
-              : null;
-          final video = await _storeQuickVideo(
-            name: file.name,
-            sourcePath: file.path,
-            bytes: bytes,
-            sizeBytes: knownSize ?? bytes?.length ?? 0,
-            currentNotePaths: videos.map((item) => item.filePath),
-          );
-          if (video == null) {
-            duplicateCount++;
-          } else {
-            videos.add(video);
+
+            final bytes = kIsWeb || file.path == null
+                ? await file.readAsBytes()
+                : await File(file.path!).readAsBytes();
+
+            final video = await _storeQuickVideo(
+              name: file.name,
+              sourcePath: file.path,
+              bytes: bytes,
+              sizeBytes: knownSize,
+              currentNotePaths: videos.map((item) => item.filePath),
+            );
+            if (video == null) {
+              duplicateCount++;
+            } else {
+              videos.add(video);
+            }
           }
         }
       }
+
       _showDuplicateQuickItems(duplicateCount);
 
       if (videos.isNotEmpty) {
@@ -1441,6 +1469,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   Future<void> _quickDocumentNote() async {
     try {
+      // DÜZELTİLDİ: file_picker v12+ API'sine uygun olarak FilePicker.pickFiles kullanıldı
       final files = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: [
@@ -1454,6 +1483,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           'pptx',
         ],
       );
+
       if (files.isNotEmpty) {
         final documents = <DocumentItem>[];
         var duplicateCount = 0;
@@ -1463,8 +1493,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               (file.name.contains('.') ? file.name.split('.').last : 'file');
           final bytes = kIsWeb || file.path == null
               ? await file.readAsBytes()
-              : null;
-          final size = (await file.length()) ?? bytes?.length ?? 0;
+              : await File(file.path!).readAsBytes();
+          // DÜZELTİLDİ: file.size yerine await file.length() kullanıldı
+          final size = (await file.length()) ?? 0;
+
           final documentId =
               'doc_${DateTime.now().microsecondsSinceEpoch}_${file.name}';
           final isPdf = ext.toLowerCase() == 'pdf';
@@ -1527,7 +1559,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     _sortNotes(_allNotes);
     setState(() => _applyFilter());
     await ref.read(notesProvider.notifier).saveAll(_allNotes);
-
   }
 
   Future<void> _showSecuritySettings() async {
@@ -1746,11 +1777,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             notes,
             password,
           );
+          // DÜZELTİLDİ: file_picker v12+ API'sine uygun olarak FilePicker.saveFile kullanıldı
           final savedFile = await FilePicker.saveFile(
             fileName:
                 'foto-notlar-${DateTime.now().millisecondsSinceEpoch}.fnbackup',
             bytes: bytes,
-            mimeType: 'application/octet-stream',
             dialogTitle: 'Şifreli yedeği kaydet',
           );
           return savedFile != null;
@@ -1790,12 +1821,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   }
 
   Future<void> _importBackup() async {
-    final pickedFile = await FilePicker.pickFile(
+    // DÜZELTİLDİ: file_picker v12+ API'sine uygun olarak FilePicker.pickFiles kullanıldı
+    final files = await FilePicker.pickFiles(
       dialogTitle: 'Şifreli yedek dosyasını seç',
       type: FileType.custom,
       allowedExtensions: ['fnbackup'],
     );
-    if (pickedFile == null || !mounted) return;
+
+    if (files.isEmpty || !mounted) return;
+    final pickedFile = files.first;
 
     final password = await showDialog<String>(
       context: context,
@@ -1813,7 +1847,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
 
     try {
-      final result = await _withBackupProgress<BackupRestoreResult>(
+      final restoreResult = await _withBackupProgress<BackupRestoreResult>(
         'Yedek doğrulanıyor ve geri yükleniyor...',
         () async {
           Future<void> saveNotes(List<Note> notes) async {
@@ -1830,22 +1864,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               saveNotes: saveNotes,
             );
           }
-          if (!kIsWeb && pickedFile.path == null) {
-            return NotesBackupService.restoreBackupStream(
-              chunks: pickedFile.readAsByteStream(),
+
+          final fileBytes = kIsWeb
+              ? await pickedFile.readAsBytes()
+              : (pickedFile.path != null
+                    ? await File(pickedFile.path!).readAsBytes()
+                    : null);
+
+          if (fileBytes != null) {
+            return NotesBackupService.restoreBackupBytes(
+              bytes: fileBytes,
               password: password,
               existingNotes: currentNotes,
               mode: mode,
               saveNotes: saveNotes,
             );
           }
-          return NotesBackupService.restoreBackupBytes(
-            bytes: await pickedFile.readAsBytes(),
-            password: password,
-            existingNotes: currentNotes,
-            mode: mode,
-            saveNotes: saveNotes,
-          );
+
+          throw Exception('Dosya okunamadı.');
         },
       );
 
@@ -1856,15 +1892,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           await AlarmService.cancelAlarm(note.id);
         }
       }
-      for (final note in result.addedNotes) {
+      for (final note in restoreResult.addedNotes) {
         if (note.reminderDateTime != null) {
           await AlarmService.scheduleAlarm(note);
         }
       }
       final message = mode == BackupImportMode.replace
-          ? '${result.addedNotes.length} not geri yüklendi.'
-          : '${result.addedNotes.length} yeni not eklendi, '
-                '${result.skippedNotes} mevcut not korundu.';
+          ? '${restoreResult.addedNotes.length} not geri yüklendi.'
+          : '${restoreResult.addedNotes.length} yeni not eklendi, '
+                '${restoreResult.skippedNotes} mevcut not korundu.';
       _showBackupMessage(message);
     } catch (error) {
       _showBackupError(error);
@@ -1883,12 +1919,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => MatTransparentAlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
         title: const Text('SQLite veritabanını dışa aktar?'),
+        titlePadding: const EdgeInsets.fromLTRB(22, 18, 22, 0),
         content: const Text(
           'Bu dosya parola ile korunmaz. Not metinleri ve medya dosyaları '
           'SQLite dışında saklandığı için tek başına tam yedek değildir. '
           'Tam yedek için “Şifreli yedek oluştur” seçeneğini kullanın.',
         ),
+        contentPadding: const EdgeInsets.fromLTRB(22, 8, 22, 4),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -2068,7 +2108,27 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
   }
 
-  /// Ana sayfadaki küçük AI durum noktası (arama simgesinin yanında).
+  Future<void> _testAiConnection() async {
+    if (_isTestingAiConnection) return;
+    setState(() => _isTestingAiConnection = true);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('AI bağlantısı test ediliyor…')),
+    );
+    try {
+      final result = await AiService.testConnection();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(result.message)));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('AI bağlantı testi başarısız: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => _isTestingAiConnection = false);
+    }
+  }
+
   Widget _buildAiStatusDot() {
     return ValueListenableBuilder<AiStatusSnapshot>(
       valueListenable: AiService.statusNotifier,
@@ -2080,30 +2140,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
           AiStatus.unknown => Colors.blueGrey,
         };
         return Tooltip(
-          message: 'AI: ${status.message}',
+          message: _isTestingAiConnection
+              ? 'AI bağlantısı test ediliyor'
+              : 'Bağlantıyı test et • ${status.message}',
           child: InkWell(
-            onTap: _openAiSettings,
+            onTap: _isTestingAiConnection ? null : _testAiConnection,
             borderRadius: BorderRadius.circular(20),
             child: Padding(
               padding: const EdgeInsets.all(5),
-              child: Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(
-                  color: color,
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: Theme.of(context).colorScheme.surface,
-                    width: 1.5,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: color.withValues(alpha: 0.5),
-                      blurRadius: 4,
+              child: _isTestingAiConnection
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: color,
+                      ),
+                    )
+                  : Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: color,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.surface,
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: color.withValues(alpha: 0.5),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
-                ),
-              ),
             ),
           ),
         );
@@ -2111,7 +2182,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
-  /// Bir notu AI ile yeniden indeksler ve sonucu bildirir.
   Future<void> _reindexNote(Note note) async {
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
@@ -2186,7 +2256,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
             useUniformListCardHeight: _useUniformListCardHeight,
             onOpenArchive: _openArchive,
             onOpenGlassSettings: () => FrostedGlassSettingsDialog.show(context),
-
             onOpenAiSettings: _openAiSettings,
             onOpenThemeSettings: () {
               showDialog<void>(
@@ -2276,173 +2345,193 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                 ),
             ],
           ),
-
           bottomNavigationBar: SafeArea(
             top: false,
-            child: Container(
-              margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              height: 56,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: [
-                  if (_bottomBarShadow > 0)
-                    BoxShadow(
-                      color: const Color.fromARGB(255, 16, 16, 16),
-                      blurRadius: 6 + _bottomBarShadow * 28,
-                      offset: const Offset(0, 5),
-                    ),
-                ],
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(28),
-                child: BackdropFilter(
-                  filter: ImageFilter.blur(sigmaX: 12.0, sigmaY: 12.0),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    color: Color(
-                      _bottomBarColorValue ??
-                          Theme.of(context).cardColor.toARGB32(),
-                    ).withValues(alpha: 0.6),
-                    child: Row(
-                      children: [
-                        Expanded(
+            child: ListenableBuilder(
+              listenable: BottomBarShadowController.instance,
+              builder: (context, _) {
+                final barSettings = BottomBarShadowController.instance.settings;
+                return Container(
+                  margin: EdgeInsets.fromLTRB(
+                    16,
+                    0,
+                    16,
+                    barSettings.bottomMargin,
+                  ),
+                  height: barSettings.barHeight,
+                  child: BottomBarShadowBox(
+                    borderRadius: barSettings.borderRadius,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        barSettings.borderRadius,
+                      ),
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 12.0, sigmaY: 12.0),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          color: Color(
+                            _bottomBarColorValue ??
+                                Theme.of(context).cardColor.toARGB32(),
+                          ).withValues(alpha: 0.6),
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.start,
                             children: [
-                              Container(
-                                margin: const EdgeInsets.only(left: 4),
-                                decoration: BoxDecoration(
-                                  color: Theme.of(context).colorScheme.primary
-                                      .withValues(alpha: 0.12),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: IconButton(
-                                  icon: Icon(
-                                    _isSearchVisible
-                                        ? Icons.close
-                                        : Icons.search,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                    size: 26,
-                                  ),
-                                  onPressed: () {
-                                    setState(() {
-                                      if (_isSearchVisible) {
-                                        _searchController.clear();
-                                        _searchQuery = '';
-                                        _applyFilter();
-                                      }
-                                      _isSearchVisible = !_isSearchVisible;
-                                    });
-                                  },
-                                  tooltip: _isSearchVisible ? 'Kapat' : 'Ara',
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.all(8),
-                                  constraints: const BoxConstraints(),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              _buildAiStatusDot(),
-                              const SizedBox(width: 4),
-                              IconButton(
-                                icon: Icon(
-                                  _isReorderMode
-                                      ? Icons.check_circle_rounded
-                                      : Icons.swap_vert_rounded,
-                                  color: _isReorderMode
-                                      ? Colors.green
-                                      : Theme.of(context).colorScheme.onSurface,
-                                  size: 26,
-                                ),
-                                tooltip: _isReorderMode
-                                    ? 'Sıralamayı Bitir'
-                                    : 'Sürükleyerek Sırala',
-                                onPressed: () => setState(
-                                  () => _isReorderMode = !_isReorderMode,
-                                ),
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  _isGridView
-                                      ? Icons.view_list_rounded
-                                      : Icons.grid_view_rounded,
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurface,
-                                  size: 26,
-                                ),
-                                tooltip: _isGridView
-                                    ? 'Liste Görünümü'
-                                    : 'Izgara Görünümü',
-                                onPressed: () => setState(() {
-                                  _isGridView = !_isGridView;
-                                  _isReorderMode = false;
-                                }),
-                                visualDensity: VisualDensity.compact,
-                                padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints(),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Builder(
-                          builder: (context) => IconButton(
-                            icon: Icon(
-                              Icons.menu,
-                              color: Theme.of(context).colorScheme.onSurface,
-                              size: 32,
-                            ),
-                            onPressed: () => Scaffold.of(context).openDrawer(),
-                            tooltip: 'Menü',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                          ),
-                        ),
-                        Expanded(
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              InkWell(
-                                onTap: _showQuickAddMenu,
-                                borderRadius: BorderRadius.circular(50),
-                                child: Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(
+                              Expanded(
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      margin: const EdgeInsets.only(left: 4),
+                                      width: 48,
+                                      height: 48,
+                                      decoration: BoxDecoration(
                                         color: Theme.of(context)
                                             .colorScheme
                                             .primary
-                                            .withValues(alpha: 0.3),
-                                        blurRadius: 6,
-                                        offset: const Offset(0, 2),
+                                            .withValues(alpha: 0.12),
+                                        shape: BoxShape.circle,
                                       ),
-                                    ],
+                                      child: IconButton(
+                                        icon: Icon(
+                                          _isSearchVisible
+                                              ? Icons.close
+                                              : Icons.search,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
+                                          size: 30,
+                                        ),
+                                        onPressed: () {
+                                          setState(() {
+                                            if (_isSearchVisible) {
+                                              _searchController.clear();
+                                              _searchQuery = '';
+                                              _applyFilter();
+                                            }
+                                            _isSearchVisible =
+                                                !_isSearchVisible;
+                                          });
+                                        },
+                                        tooltip: _isSearchVisible
+                                            ? 'Kapat'
+                                            : 'Ara',
+                                        visualDensity: VisualDensity.standard,
+                                        padding: const EdgeInsets.all(10),
+                                        constraints:
+                                            const BoxConstraints.tightFor(
+                                              width: 48,
+                                              height: 48,
+                                            ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    _buildAiStatusDot(),
+                                    const SizedBox(width: 4),
+                                    IconButton(
+                                      icon: Icon(
+                                        _isReorderMode
+                                            ? Icons.check_circle_rounded
+                                            : Icons.swap_vert_rounded,
+                                        color: _isReorderMode
+                                            ? Colors.green
+                                            : Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurface,
+                                        size: 26,
+                                      ),
+                                      tooltip: _isReorderMode
+                                          ? 'Sıralamayı Bitir'
+                                          : 'Sürükleyerek Sırala',
+                                      onPressed: () => setState(
+                                        () => _isReorderMode = !_isReorderMode,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                    ),
+                                    IconButton(
+                                      icon: Icon(
+                                        _isGridView
+                                            ? Icons.view_list_rounded
+                                            : Icons.grid_view_rounded,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurface,
+                                        size: 26,
+                                      ),
+                                      tooltip: _isGridView
+                                          ? 'Liste Görünümü'
+                                          : 'Izgara Görünümü',
+                                      onPressed: () => setState(() {
+                                        _isGridView = !_isGridView;
+                                        _isReorderMode = false;
+                                      }),
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Builder(
+                                builder: (context) => IconButton(
+                                  icon: Icon(
+                                    Icons.menu,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface,
+                                    size: 32,
                                   ),
-                                  child: const Icon(
-                                    Icons.add,
-                                    color: Colors.white,
-                                    size: 26,
-                                  ),
+                                  onPressed: () =>
+                                      Scaffold.of(context).openDrawer(),
+                                  tooltip: 'Menü',
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(),
+                                ),
+                              ),
+                              Expanded(
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    InkWell(
+                                      onTap: _showQuickAddMenu,
+                                      borderRadius: BorderRadius.circular(50),
+                                      child: Container(
+                                        padding: const EdgeInsets.all(8),
+                                        decoration: BoxDecoration(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .primary,
+                                          shape: BoxShape.circle,
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .primary
+                                                  .withValues(alpha: 0.3),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ],
+                                        ),
+                                        child: const Icon(
+                                          Icons.add,
+                                          color: Colors.white,
+                                          size: 26,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
         ),
@@ -2775,7 +2864,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     );
   }
 
-  // HATA DÜZELTİLDİ: Orijinal, hatasız haline döndürüldü
   Widget _buildNoteCard(Note note, {bool isCompact = false}) {
     return NoteCard(
       note: note,

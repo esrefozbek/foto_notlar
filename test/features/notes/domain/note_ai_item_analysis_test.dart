@@ -12,6 +12,17 @@ void main() {
       updatedAt: DateTime(2026, 12, 14),
       imagesFilePaths: ['/media/photo.jpg'],
       imageDisplayNames: {'/media/photo.jpg': 'Sahil fotoğrafı'},
+      backgroundImageDisplaySettings: const {
+        'opacity': 0.42,
+        'fit': 'contain',
+        'alignmentX': 0.5,
+        'alignmentY': -0.25,
+        'zoom': 1.7,
+        'overlayMode': 'dark',
+        'overlayOpacity': 0.3,
+        'blur': 4.0,
+        'blurredContainFill': true,
+      },
       aiItemAnalyses: {
         aiItemAnalysisKey('group', 'group-1'): AiItemAnalysis(
           itemType: 'group',
@@ -65,6 +76,17 @@ void main() {
     expect(analysis.previewPath, '/media/photo-preview.jpg');
     expect(analysis.analyzedAt, analyzedAt);
     expect(restored.imageDisplayNames['/media/photo.jpg'], 'Sahil fotoğrafı');
+    expect(restored.backgroundImageDisplaySettings, {
+      'opacity': 0.42,
+      'fit': 'contain',
+      'alignmentX': 0.5,
+      'alignmentY': -0.25,
+      'zoom': 1.7,
+      'overlayMode': 'dark',
+      'overlayOpacity': 0.3,
+      'blur': 4.0,
+      'blurredContainFill': true,
+    });
     expect(restored.hasAiIndex, isTrue);
     expect(restored.searchableAiText, contains('deniz'));
   });

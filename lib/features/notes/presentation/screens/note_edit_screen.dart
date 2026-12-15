@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-
-// Mat şeffaflık efekti için gerekli
+import 'dart:ui' show ImageFilter;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -18,9 +17,13 @@ import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../domain/entities/note.dart';
 import '../../data/datasources/local/note_file_storage.dart';
 import '../../../../services/note_storage.dart';
+import '../../../../services/app_background_service.dart';
+import '../../../../widgets/ai_activity_indicator.dart';
+import '../../../../widgets/ai_glow_border.dart';
 import '../../../../widgets/ai_settings_dialog.dart';
 import '../../../../widgets/ai_item_analysis_dialog.dart';
 import '../../../../widgets/ai_indexed_badge.dart';
+import '../../../../widgets/glass_popup_menu.dart';
 import '../../../../widgets/rename_item_dialog.dart';
 import '../../../../widgets/audio_list_widget.dart';
 import '../../../../widgets/document_list_widget.dart';
@@ -31,6 +34,8 @@ import '../../../../widgets/video_list_widget.dart';
 import '../../../../widgets/word_color_picker_dialog.dart';
 import '../../../../widgets/location_picker_widget.dart';
 import '../../../../widgets/mat_transparent.dart';
+import '../../../../widgets/app_background_image_layer.dart';
+import '../../../../widgets/background_display_settings_dialog.dart';
 import '../../../../services/location_service.dart';
 import '../../../../widgets/note_file_image.dart';
 import '../../../../widgets/selection_indicator.dart';
@@ -151,6 +156,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
 
   final List<String> _imagesFilePaths = [];
   final Map<String, String> _imageDisplayNames = {};
+  final Set<String> _pendingRenamedMediaPaths = {};
   final List<AudioItem> _audios = [];
   final List<DocumentItem> _documents = [];
   final List<VideoItem> _videos = [];
@@ -169,9 +175,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   double _noteBackgroundOpacity = 0.18;
   String _noteBackgroundFit = 'cover';
   String _noteBackgroundAlignment = 'center';
+  late BackgroundDisplaySettings _noteBackgroundDisplaySettings;
   bool _hasCustomNoteBackgroundAppearance = false;
   DateTime? _reminderDateTime;
   bool _isSaving = false;
+  bool _isAiIndexing = false;
+  bool _aiReanalyzing = false;
+  bool _isTestingAiConnection = false;
   bool _isLoadingPageFont = false;
   bool _isNavigatingNotes = false;
   bool _isExiting = false;
@@ -184,9 +194,15 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   String? _aiVisualSummary;
   String? _aiAudioTranscript;
   List<String> _aiKeywords = [];
+  String? _aiEngine;
   final Map<String, AiItemAnalysis> _aiItemAnalyses = {};
   final Set<String> _aiItemsInProgress = {};
   late List<ChangeLogEntry> _changeLogs;
+
+  /// Diskte karşılığı olan not. Yeni notta ilk "Kaydet"e kadar `null`'dır.
+  /// Kaydetmeden (editörden çıkmadan) kaydettiğimizde burada güncellenir;
+  /// AI gibi diske yazan işlemler `widget.note` yerine buna bakar.
+  Note? _persistedNote;
 
   // ── Değişiklik tespiti için orijinal değerler ──
   late String _originalTitle;
@@ -208,6 +224,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   late double _originalNoteBackgroundOpacity;
   late String _originalNoteBackgroundFit;
   late String _originalNoteBackgroundAlignment;
+  late Map<String, dynamic> _originalNoteBackgroundDisplaySettings;
   late bool _originalHasCustomNoteBackgroundAppearance;
   late double _originalBottomToolbarOpacity;
   late double _originalBottomToolbarShadow;
@@ -415,33 +432,26 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     ..._videos.map((video) => video.filePath),
   }..remove('');
 
-  Map<String, AiItemAnalysis> get _currentAiItemAnalyses =>
-      Map.fromEntries(
-        _aiItemAnalyses.entries.where((entry) {
-          final analysis = entry.value;
-          return switch (analysis.itemType) {
-            'image' => _imagesFilePaths.contains(analysis.itemId),
-            'audio' => _audios.any((item) => item.id == analysis.itemId),
-            'document' =>
-              _documents.any((item) => item.id == analysis.itemId),
-            'video' => _videos.any((item) => item.id == analysis.itemId),
-            'group' => analysis.members.isNotEmpty &&
-                analysis.members.every(
-                  (member) => _isCurrentItemAttached(
-                    member.itemType,
-                    member.itemId,
-                  ),
-                ),
-            _ => false,
-          };
-        }),
-      );
+  Map<String, AiItemAnalysis> get _currentAiItemAnalyses => Map.fromEntries(
+    _aiItemAnalyses.entries.where((entry) {
+      final analysis = entry.value;
+      return switch (analysis.itemType) {
+        'image' => _imagesFilePaths.contains(analysis.itemId),
+        'audio' => _audios.any((item) => item.id == analysis.itemId),
+        'document' => _documents.any((item) => item.id == analysis.itemId),
+        'video' => _videos.any((item) => item.id == analysis.itemId),
+        'group' =>
+          analysis.members.isNotEmpty &&
+              analysis.members.every(
+                (member) =>
+                    _isCurrentItemAttached(member.itemType, member.itemId),
+              ),
+        _ => false,
+      };
+    }),
+  );
 
-  String? _aiShareTextForItem(
-    String itemType,
-    String itemId,
-    String itemName,
-  ) {
+  String? _aiShareTextForItem(String itemType, String itemId, String itemName) {
     final analyses = _currentAiItemAnalyses.values;
     AiItemAnalysis? selected;
     for (final analysis in analyses) {
@@ -476,8 +486,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     String oldName,
     String newName, {
     String? newItemId,
-  }
-  ) {
+  }) {
     final oldNames = <String>{if (oldName.isNotEmpty) oldName};
     for (final analysis in _aiItemAnalyses.values) {
       if (analysis.itemType == itemType && analysis.itemId == itemId) {
@@ -521,7 +530,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           itemName: isTargetMember ? newName : replace(member.itemName),
         );
       }).toList();
-      final updatedItemId = isTarget ? newItemId ?? analysis.itemId : analysis.itemId;
+      final updatedItemId = isTarget
+          ? newItemId ?? analysis.itemId
+          : analysis.itemId;
       final updatedAnalysis = AiItemAnalysis(
         itemType: analysis.itemType,
         itemId: updatedItemId,
@@ -788,6 +799,21 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     }
   }
 
+  Future<void> _cleanupPendingRenamedMedia() async {
+    if (_pendingRenamedMediaPaths.isEmpty) return;
+    final pendingPaths = Set<String>.from(_pendingRenamedMediaPaths);
+    _pendingRenamedMediaPaths.clear();
+    try {
+      final notes = await NoteStorage.loadNotes();
+      await NoteFileStorage.deleteUnreferenced(
+        pendingPaths,
+        NoteFileStorage.pathsForNotes(notes),
+      );
+    } catch (error) {
+      debugPrint('Renamed media cleanup failed: $error');
+    }
+  }
+
   void _syncOriginalMediaSnapshots() {
     _originalImagesFilePaths = List<String>.from(_imagesFilePaths);
     _originalImageDisplayNames = Map<String, String>.from(_imageDisplayNames);
@@ -853,6 +879,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     if (_noteBackgroundOpacity != _originalNoteBackgroundOpacity ||
         _noteBackgroundFit != _originalNoteBackgroundFit ||
         _noteBackgroundAlignment != _originalNoteBackgroundAlignment ||
+        jsonEncode(_backgroundDisplaySettingsToMap(_noteBackgroundDisplaySettings)) !=
+            jsonEncode(_originalNoteBackgroundDisplaySettings) ||
         _hasCustomNoteBackgroundAppearance !=
             _originalHasCustomNoteBackgroundAppearance) {
       return true;
@@ -1182,6 +1210,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           builder: (sheetContext, setSheetState) {
             final query = controller.text.trim();
             final results = _collectSearchResults(query);
+            final searchTheme = Theme.of(sheetContext);
             return Padding(
               padding: EdgeInsets.only(
                 bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
@@ -1195,10 +1224,18 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                       child: TextField(
                         controller: controller,
                         autofocus: true,
+                        cursorColor: searchTheme.colorScheme.primary,
                         onChanged: (_) => setSheetState(() {}),
                         decoration: InputDecoration(
                           hintText: 'Notta ara: başlık, metin, medya, konum',
-                          prefixIcon: const Icon(Icons.search_rounded),
+                          hintStyle: TextStyle(
+                            color: searchTheme.colorScheme.onSurfaceVariant
+                                .withValues(alpha: 0.78),
+                          ),
+                          prefixIcon: Icon(
+                            Icons.search_rounded,
+                            color: searchTheme.colorScheme.primary,
+                          ),
                           suffixIcon: query.isEmpty
                               ? null
                               : IconButton(
@@ -1210,8 +1247,36 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                   },
                                 ),
                           isDense: true,
+                          filled: true,
+                          fillColor: searchTheme.colorScheme.surface.withValues(
+                            alpha: 0.62,
+                          ),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 13,
+                          ),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(
+                              color: searchTheme.colorScheme.outlineVariant
+                                  .withValues(alpha: 0.28),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(
+                              color: searchTheme.colorScheme.outlineVariant
+                                  .withValues(alpha: 0.28),
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide(
+                              color: searchTheme.colorScheme.primary.withValues(
+                                alpha: 0.55,
+                              ),
+                              width: 1.4,
+                            ),
                           ),
                         ),
                       ),
@@ -1625,7 +1690,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                   if (!_isSelectingMedia)
                     Theme(
                       data: appTheme,
-                      child: PopupMenuButton<String>(
+                      child: GlassPopupMenuButton<String>(
                         tooltip: 'Bölüm işlemleri',
                         icon: Icon(
                           Icons.more_vert_rounded,
@@ -2073,6 +2138,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     super.initState();
     _loadBackButtonPreference();
     _loadPhotoSizePreference();
+    _persistedNote = widget.note;
     final createdAt = widget.note?.createdAt ?? DateTime.now();
     final initialTitle =
         widget.note?.title ??
@@ -2096,6 +2162,28 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _noteBackgroundFit = widget.note?.backgroundImageFit ?? 'cover';
     _noteBackgroundAlignment =
         widget.note?.backgroundImageAlignment ?? 'center';
+    final savedBackgroundSettings =
+        widget.note?.backgroundImageDisplaySettings ?? const {};
+    _noteBackgroundDisplaySettings = BackgroundDisplaySettings(
+      opacity: (savedBackgroundSettings['opacity'] as num?)?.toDouble() ??
+          _noteBackgroundOpacity,
+      fit: savedBackgroundSettings['fit'] as String? ?? _noteBackgroundFit,
+      alignmentX:
+          (savedBackgroundSettings['alignmentX'] as num?)?.toDouble() ?? 0,
+      alignmentY: (savedBackgroundSettings['alignmentY'] as num?)?.toDouble() ??
+          switch (_noteBackgroundAlignment) {
+            'top' => -1,
+            'bottom' => 1,
+            _ => 0,
+          },
+      zoom: (savedBackgroundSettings['zoom'] as num?)?.toDouble() ?? 1,
+      overlayMode: savedBackgroundSettings['overlayMode'] as String? ?? 'none',
+      overlayOpacity:
+          (savedBackgroundSettings['overlayOpacity'] as num?)?.toDouble() ?? 0,
+      blur: (savedBackgroundSettings['blur'] as num?)?.toDouble() ?? 0,
+      blurredContainFill:
+          savedBackgroundSettings['blurredContainFill'] as bool? ?? false,
+    );
     _hasCustomNoteBackgroundAppearance =
         widget.note?.hasCustomBackgroundAppearance ?? false;
     _bottomToolbarOpacity = widget.note?.bottomBarOpacity ?? 0.94;
@@ -2127,6 +2215,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       _aiVisualSummary = widget.note!.aiVisualSummary;
       _aiAudioTranscript = widget.note!.aiAudioTranscript;
       _aiKeywords = List<String>.from(widget.note!.aiKeywords);
+      _aiEngine = widget.note!.aiEngine;
       _aiItemAnalyses.addAll(widget.note!.aiItemAnalyses);
     }
     for (final block in _textBlocks) {
@@ -2146,6 +2235,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     }
 
     // Orijinal değerleri kaydet
+    _syncOriginalState();
+  }
+
+  /// Geçerli editör durumunu "kaydedilmiş hâl" olarak işaretler.
+  ///
+  /// İlk açılışta ve editörden çıkmadan yapılan kayıttan sonra çağrılır;
+  /// böylece gereksiz "kaydedilmemiş değişiklik" uyarısı çıkmaz.
+  void _syncOriginalState() {
     _originalTitle = _titleController.text.trim();
     _originalTextBlocksSnapshot = _textBlocksSnapshot(_currentTextBlocks);
     _originalColor = _selectedColor;
@@ -2161,6 +2258,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _originalNoteBackgroundOpacity = _noteBackgroundOpacity;
     _originalNoteBackgroundFit = _noteBackgroundFit;
     _originalNoteBackgroundAlignment = _noteBackgroundAlignment;
+    _originalNoteBackgroundDisplaySettings =
+        _backgroundDisplaySettingsToMap(_noteBackgroundDisplaySettings);
     _originalHasCustomNoteBackgroundAppearance =
         _hasCustomNoteBackgroundAppearance;
     _originalBottomToolbarOpacity = _bottomToolbarOpacity;
@@ -2310,6 +2409,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   @override
   void dispose() {
     if (_speechToText.isListening) unawaited(_speechToText.cancel());
+    unawaited(_cleanupPendingRenamedMedia());
     _titleController.dispose();
     for (final controller in _blockTitleControllers.values) {
       controller.dispose();
@@ -2982,72 +3082,77 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final overlayTheme = _overlayTheme(context);
     final choice = await showModalBottomSheet<String>(
       context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Theme(
-        data: overlayTheme,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              vertical: 16.0,
-              horizontal: 8.0,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'Nota Ekle',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                    color: overlayTheme.colorScheme.onSurface,
+      builder: (ctx) => MatTransparentSheet(
+        radius: 20,
+        child: Theme(
+          data: overlayTheme,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                vertical: 16.0,
+                horizontal: 8.0,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'Nota Ekle',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 18,
+                      color: overlayTheme.colorScheme.onSurface,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 16,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    _buildNoteAddOption(
-                      icon: Icons.mic_rounded,
-                      label: 'Ses',
-                      color: overlayTheme.colorScheme.primary,
-                      textColor: overlayTheme.colorScheme.onSurface,
-                      onTap: () => Navigator.pop(ctx, 'audio'),
-                    ),
-                    _buildNoteAddOption(
-                      icon: Icons.videocam_rounded,
-                      label: 'Video',
-                      color: Colors.deepPurpleAccent,
-                      textColor: overlayTheme.colorScheme.onSurface,
-                      onTap: () => Navigator.pop(ctx, 'video'),
-                    ),
-                    _buildNoteAddOption(
-                      icon: Icons.attach_file_rounded,
-                      label: 'Belge',
-                      color: Colors.blueAccent,
-                      textColor: overlayTheme.colorScheme.onSurface,
-                      onTap: () => Navigator.pop(ctx, 'document'),
-                    ),
-                    _buildNoteAddOption(
-                      icon: Icons.camera_alt_rounded,
-                      label: 'Foto',
-                      color: Colors.deepOrangeAccent,
-                      textColor: overlayTheme.colorScheme.onSurface,
-                      onTap: () => Navigator.pop(ctx, 'image'),
-                    ),
-                    _buildNoteAddOption(
-                      icon: Icons.location_on_rounded,
-                      label: 'Konum',
-                      color: Colors.green,
-                      textColor: overlayTheme.colorScheme.onSurface,
-                      onTap: () => Navigator.pop(ctx, 'location'),
-                    ),
-                  ],
-                ),
-              ],
+                  const SizedBox(height: 20),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 16,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      _buildNoteAddOption(
+                        icon: Icons.mic_rounded,
+                        label: 'Ses',
+                        color: overlayTheme.colorScheme.primary,
+                        textColor: overlayTheme.colorScheme.onSurface,
+                        onTap: () => Navigator.pop(ctx, 'audio'),
+                      ),
+                      _buildNoteAddOption(
+                        icon: Icons.videocam_rounded,
+                        label: 'Video',
+                        color: Colors.deepPurpleAccent,
+                        textColor: overlayTheme.colorScheme.onSurface,
+                        onTap: () => Navigator.pop(ctx, 'video'),
+                      ),
+                      _buildNoteAddOption(
+                        icon: Icons.attach_file_rounded,
+                        label: 'Belge',
+                        color: Colors.blueAccent,
+                        textColor: overlayTheme.colorScheme.onSurface,
+                        onTap: () => Navigator.pop(ctx, 'document'),
+                      ),
+                      _buildNoteAddOption(
+                        icon: Icons.camera_alt_rounded,
+                        label: 'Foto',
+                        color: Colors.deepOrangeAccent,
+                        textColor: overlayTheme.colorScheme.onSurface,
+                        onTap: () => Navigator.pop(ctx, 'image'),
+                      ),
+                      _buildNoteAddOption(
+                        icon: Icons.location_on_rounded,
+                        label: 'Konum',
+                        color: Colors.green,
+                        textColor: overlayTheme.colorScheme.onSurface,
+                        onTap: () => Navigator.pop(ctx, 'location'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -3089,13 +3194,48 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// AI işlemleri sonucu nota yazar; bu yüzden notun diskte bir karşılığı
+  /// olmalı. Not henüz kaydedilmediyse kullanıcıya sorar ve editörden
+  /// **çıkmadan** kaydeder.
+  Future<Note?> _ensureNoteSaved() async {
+    final existing = _persistedNote ?? widget.note;
+    if (existing != null) return existing;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => MatTransparentAlertDialog(
+        title: const Text('AI için not kaydedilsin mi?'),
+        content: const Text(
+          'AI özeti, etiketler ve ek analizleri nota bağlı olarak saklanır.\n\n'
+          'Devam etmek için not kaydedilecek. Düzenleyiciden çıkmayacaksınız; '
+          'kaydettikten sonra yazmaya devam edebilirsiniz.',
+          style: TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Vazgeç'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Kaydet ve incele'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return null;
+
+    await _saveNote(closeAfterSave: false);
+    return _persistedNote ?? widget.note;
+  }
+
   /// Düzenleyicideki mevcut notu AI ile yeniden indeksler.
   Future<void> _indexNoteWithAi() async {
-    final note = widget.note;
-    if (note == null) {
-      _showToolSnack('Önce notu kaydedin, sonra AI ile indeksleyebilirsiniz.');
-      return;
-    }
+    if (_isAiIndexing) return;
+    final note = await _ensureNoteSaved();
+    if (note == null || !mounted) return;
+
+    setState(() => _isAiIndexing = true);
     _showToolSnack('AI ile indeksleniyor…');
     try {
       final result = await AiService.indexSingleNote(note);
@@ -3104,6 +3244,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         _aiVisualSummary = result.visualSummary;
         _aiAudioTranscript = result.audioTranscript;
         _aiKeywords = result.keywords;
+        _aiEngine = result.engine;
       });
       _showToolSnack(
         result.engine == 'offline'
@@ -3113,27 +3254,26 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     } catch (error) {
       if (!mounted) return;
       _showToolSnack('❌ İndeksleme hatası: $error');
+    } finally {
+      if (mounted) setState(() => _isAiIndexing = false);
     }
   }
 
   /// ☰ menüsünden hızlı AI bağlantı testi.
   Future<void> _testAiConnection() async {
+    if (_isTestingAiConnection) return;
+    setState(() => _isTestingAiConnection = true);
     _showToolSnack('AI bağlantısı test ediliyor…');
-    final result = await AiService.testConnection();
-    if (!mounted) return;
-    _showToolSnack(result.message);
-  }
-
-  bool _isItemAlreadySaved(String itemType, String itemId) {
-    final note = widget.note;
-    if (note == null) return false;
-    return switch (itemType) {
-      'image' => note.imagesFilePaths.contains(itemId),
-      'audio' => note.audios.any((item) => item.id == itemId),
-      'document' => note.documents.any((item) => item.id == itemId),
-      'video' => note.videos.any((item) => item.id == itemId),
-      _ => false,
-    };
+    try {
+      final result = await AiService.testConnection();
+      if (!mounted) return;
+      _showToolSnack(result.message);
+    } catch (error) {
+      if (!mounted) return;
+      _showToolSnack('AI bağlantı testi başarısız: $error');
+    } finally {
+      if (mounted) setState(() => _isTestingAiConnection = false);
+    }
   }
 
   AiItemAnalysis? _analysisForItem(String itemType, String itemId) {
@@ -3151,8 +3291,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   Future<void> _deleteItemAnalysis(AiItemAnalysis analysis) async {
-    final currentNote = widget.note;
-    if (currentNote == null) return;
+    final currentNote = _persistedNote ?? widget.note;
     final shouldDelete = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => MatTransparentAlertDialog(
@@ -3179,6 +3318,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     );
     if (shouldDelete != true) return;
     final key = aiItemAnalysisKey(analysis.itemType, analysis.itemId);
+    if (currentNote == null || !mounted) {
+      if (mounted) setState(() => _aiItemAnalyses.remove(key));
+      return;
+    }
     try {
       final removed = await NoteStorage.updateNoteById(
         currentNote.id,
@@ -3192,11 +3335,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       if (mounted) _showToolSnack('AI analiz kaydı silinemedi: $error');
     }
   }
+
   Future<void> _reanalyzeItemAnalysis(AiItemAnalysis previous) async {
-    final currentNote = widget.note;
-    if (currentNote == null) return;
+    final currentNote = await _ensureNoteSaved();
+    if (currentNote == null || !mounted) return;
     final progressKey = aiItemAnalysisKey(previous.itemType, previous.itemId);
     if (_aiItemsInProgress.contains(progressKey)) return;
+    _showToolSnack('🤖 AI yeniden inceliyor…');
 
     final analysisNote = Note(
       id: currentNote.id,
@@ -3210,7 +3355,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       videos: _videos.map((item) => item.copyWith()).toList(),
       aiItemAnalyses: Map<String, AiItemAnalysis>.from(_aiItemAnalyses),
     );
-    setState(() => _aiItemsInProgress.add(progressKey));
+    setState(() {
+      _aiItemsInProgress.add(progressKey);
+      _aiReanalyzing = true;
+    });
     try {
       final updated = await AiService.reanalyzeItemAnalysis(
         analysisNote,
@@ -3218,16 +3366,44 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       );
       if (!mounted) return;
       setState(() {
-        _aiItemAnalyses[
-          aiItemAnalysisKey(updated.itemType, updated.itemId)
-        ] = updated;
+        _aiItemAnalyses[aiItemAnalysisKey(updated.itemType, updated.itemId)] =
+            updated;
+        // Sonuç penceresi açılmadan kilidi bırak; aksi hâlde penceredeki
+        // yeniden incele düğmesi sessizce geri döner.
+        _aiItemsInProgress.remove(progressKey);
+        _aiReanalyzing = false;
       });
+      // İlk incelemede olduğu gibi, yeniden inceleme bitince de sonucu
+      // kullanıcıya göster.
+      await showAiItemAnalysisDialog(
+        context,
+        updated,
+        onReanalyze: () => _reanalyzeItemAnalysis(updated),
+        onDelete: () => _deleteItemAnalysis(updated),
+      );
     } catch (error) {
       if (mounted) _showToolSnack('AI yeniden incelemesi başarısız: $error');
     } finally {
-      if (mounted) setState(() => _aiItemsInProgress.remove(progressKey));
+      if (mounted) {
+        setState(() {
+          _aiItemsInProgress.remove(progressKey);
+          _aiReanalyzing = false;
+        });
+      }
     }
   }
+
+  /// Belirtilen ek için AI isteği şu anda çalışıyor mu?
+  bool _isItemAiBusy(String itemType, String itemId) =>
+      _aiItemsInProgress.contains(aiItemAnalysisKey(itemType, itemId));
+
+  /// Bir ekin listesine, "AI şu anda bu öğe üzerinde çalışıyor" bilgisini
+  /// taşımak için kimlik kümesi üretir.
+  Set<String> _aiBusyIdsFor(String itemType) => _aiItemsInProgress
+      .where((key) => key.startsWith('$itemType:'))
+      .map((key) => key.substring(itemType.length + 1))
+      .toSet();
+
   Future<void> _runOrShowItemAnalysis({
     required String itemType,
     required String itemId,
@@ -3236,6 +3412,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }) async {
     final key = aiItemAnalysisKey(itemType, itemId);
     final previous = _analysisForItem(itemType, itemId);
+    final isReanalysis = previous != null && forceReanalysis;
     if (previous != null && !forceReanalysis) {
       await showAiItemAnalysisDialog(
         context,
@@ -3245,12 +3422,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       );
       return;
     }
-    if (!_isItemAlreadySaved(itemType, itemId)) {
-      _showToolSnack('Önce eki içeren notu kaydedin, sonra AI ile inceleyin.');
-      return;
-    }
     if (_aiItemsInProgress.contains(key)) return;
-    final original = widget.note!;
+    final original = await _ensureNoteSaved();
+    if (original == null || !mounted) return;
     final analysisNote = Note(
       id: original.id,
       title: _titleController.text.trim(),
@@ -3263,7 +3437,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       videos: _videos.map((item) => item.copyWith()).toList(),
       aiItemAnalyses: Map<String, AiItemAnalysis>.from(_aiItemAnalyses),
     );
-    setState(() => _aiItemsInProgress.add(key));
+    setState(() {
+      _aiItemsInProgress.add(key);
+      _aiReanalyzing = isReanalysis;
+    });
+    _showToolSnack(
+      isReanalysis ? '🤖 AI yeniden inceliyor…' : '🤖 AI ile inceleniyor…',
+    );
     try {
       final analysis = await AiService.indexSingleItem(
         analysisNote,
@@ -3272,7 +3452,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         itemName: itemName,
       );
       if (!mounted) return;
-      setState(() => _aiItemAnalyses[key] = analysis);
+      setState(() {
+        _aiItemAnalyses[key] = analysis;
+        // Sonuç penceresi açılmadan kilidi bırak: penceredeki "yeniden
+        // incele" düğmesi aynı anahtarı kullanıyor ve aksi hâlde sessizce
+        // geri dönüyordu.
+        _aiItemsInProgress.remove(key);
+        _aiReanalyzing = false;
+      });
       await showAiItemAnalysisDialog(
         context,
         analysis,
@@ -3282,7 +3469,12 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     } catch (error) {
       if (mounted) _showToolSnack('AI incelemesi tamamlanamadı: $error');
     } finally {
-      if (mounted) setState(() => _aiItemsInProgress.remove(key));
+      if (mounted) {
+        setState(() {
+          _aiItemsInProgress.remove(key);
+          _aiReanalyzing = false;
+        });
+      }
     }
   }
 
@@ -3323,12 +3515,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       _showToolSnack('Birlikte AI incelemesi için en az iki dosya seçin.');
       return;
     }
-    final note = widget.note;
-    if (note == null ||
-        items.any((item) => !_isItemAlreadySaved(item.itemType, item.itemId))) {
-      _showToolSnack('Önce seçili ekleri içeren notu kaydedin.');
-      return;
-    }
+    final note = await _ensureNoteSaved();
+    if (note == null || !mounted) return;
     const pendingKey = 'group:pending';
     if (_aiItemsInProgress.contains(pendingKey)) return;
     final selectedIds = items
@@ -3357,7 +3545,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           .map((item) => item.copyWith())
           .toList(),
     );
-    setState(() => _aiItemsInProgress.add(pendingKey));
+    setState(() => _aiItemsInProgress.addAll([pendingKey, ...selectedIds]));
     _showToolSnack('Seçilen ${items.length} ek birlikte inceleniyor…');
     try {
       final analysis = await AiService.indexSelectedItems(
@@ -3368,6 +3556,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       setState(() {
         _aiItemAnalyses[aiItemAnalysisKey('group', analysis.itemId)] = analysis;
         _selectedMedia.clear();
+        // Sonuç penceresindeki yeniden inceleme kilidi kullanabilsin.
+        _aiItemsInProgress.removeWhere(
+          (entry) => entry == pendingKey || selectedIds.contains(entry),
+        );
       });
       await showAiItemAnalysisDialog(
         context,
@@ -3378,7 +3570,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     } catch (error) {
       if (mounted) _showToolSnack('Toplu AI incelemesi tamamlanamadı: $error');
     } finally {
-      if (mounted) setState(() => _aiItemsInProgress.remove(pendingKey));
+      if (mounted) {
+        setState(
+          () => _aiItemsInProgress.removeWhere(
+            (entry) => entry == pendingKey || selectedIds.contains(entry),
+          ),
+        );
+      }
     }
   }
 
@@ -3386,233 +3584,303 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   /// gruplu bir panelde toplar.
   Future<void> _showNoteToolsMenu() async {
     final menuTheme = _overlayTheme(context);
-    Widget sectionTitle(String title) => Padding(
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.4,
-          color: menuTheme.colorScheme.primary,
+    Widget sectionTitle(String title) {
+      final icon = switch (title) {
+        'Yazı' => Icons.text_fields_rounded,
+        'Renk ve görünüm' => Icons.palette_outlined,
+        'Yapay Zeka' => Icons.auto_awesome_rounded,
+        _ => Icons.tune_rounded,
+      };
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 18, 14, 6),
+        child: Row(
+          children: [
+            Icon(icon, size: 15, color: menuTheme.colorScheme.primary),
+            const SizedBox(width: 7),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.65,
+                color: menuTheme.colorScheme.primary,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Divider(
+                height: 1,
+                color: menuTheme.colorScheme.outlineVariant.withValues(
+                  alpha: 0.32,
+                ),
+              ),
+            ),
+          ],
         ),
-      ),
-    );
+      );
+    }
 
     await showModalBottomSheet<void>(
       context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
-      builder: (ctx) => Theme(
-        data: menuTheme,
-        child: SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
-            children: [
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 6),
-                  decoration: BoxDecoration(
-                    color: menuTheme.colorScheme.onSurfaceVariant.withValues(
-                      alpha: 0.35,
-                    ),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
+      builder: (ctx) => MatTransparentSheet(
+        radius: 26,
+        child: Theme(
+          data: menuTheme.copyWith(
+            listTileTheme: ListTileThemeData(
+              iconColor: menuTheme.colorScheme.primary,
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
               ),
-              sectionTitle('Yazı'),
-              ListTile(
-                leading: const Icon(Icons.text_format_rounded),
-                title: const Text('Sayfa yazı tipi'),
-                subtitle: const Text('Tüm metinlerin yazı tipi'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _choosePageFont();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.title_rounded),
-                title: const Text('Bölüm başlığı stili'),
-                subtitle: const Text('Renk ve boyut'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _chooseTextSectionsHeaderStyle();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.format_color_text_rounded),
-                title: const Text('Metin rengi'),
-                subtitle: const Text('Sayfadaki tüm metinler'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _choosePageTextColor();
-                },
-              ),
-              sectionTitle('Renk ve görünüm'),
-              ListTile(
-                leading: const Icon(Icons.palette_outlined),
-                title: const Text('Sayfa rengi'),
-                trailing: Container(
-                  width: 22,
-                  height: 22,
-                  decoration: BoxDecoration(
-                    color: Color(_selectedColor),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: menuTheme.colorScheme.outlineVariant,
-                    ),
-                  ),
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _chooseNoteColor();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.tune_rounded),
-                title: const Text('Alt çubuk görünümü'),
-                subtitle: const Text('Saydamlık, gölge ve renk'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showNoteBottomBarSettings();
-                },
-              ),
-              // Tüm buzlu cam yüzeylerin saydamlığı tek pencereden ayarlanır.
-              ListTile(
-                leading: const Icon(Icons.blur_on_rounded),
-                title: const Text('Frosted glass sliders'),
-                subtitle: const Text('Menü, diyalog ve cam saydamlığı'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  FrostedGlassSettingsDialog.show(context);
-                },
-              ),
-              // ── Yapay Zeka ──
-              ValueListenableBuilder<AiStatusSnapshot>(
-                valueListenable: AiService.statusNotifier,
-                builder: (context, status, _) {
-                  final color = switch (status.status) {
-                    AiStatus.ready => Colors.green,
-                    AiStatus.quota => Colors.orange,
-                    AiStatus.offline => Colors.redAccent,
-                    AiStatus.unknown => Colors.blueGrey,
-                  };
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            ),
+          ),
+          child: SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 16),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 2, 6),
+                  child: Row(
                     children: [
-                      sectionTitle('Yapay Zeka'),
-                      ListTile(
-                        leading: Icon(Icons.circle, size: 14, color: color),
-                        title: const Text('AI durumu'),
-                        subtitle: Text(
-                          status.message,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                      Expanded(
+                        child: Text(
+                          'Araçlar ve görünüm',
+                          style: menuTheme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                      ListTile(
-                        leading: const Icon(
-                          Icons.auto_awesome_rounded,
-                          color: Colors.amber,
-                        ),
-                        title: const Text('Bu notu AI ile indeksle'),
-                        subtitle: const Text('Özet ve etiketleri yeniden üret'),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _indexNoteWithAi();
-                        },
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.wifi_tethering_rounded),
-                        title: const Text('Bağlantıyı test et'),
-                        subtitle: const Text('API anahtarı ve modeli dener'),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _testAiConnection();
-                        },
-                      ),
-                      ListTile(
-                        leading: const Icon(Icons.settings_suggest_rounded),
-                        title: const Text('AI Ayarları'),
-                        subtitle: const Text(
-                          'Sağlayıcı, anahtar, model ve indeksleme',
-                        ),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          showDialog<bool>(
-                            context: context,
-                            builder: (_) => const AiSettingsDialog(),
-                          );
-                        },
+                      IconButton(
+                        tooltip: 'Kapat',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(Icons.close_rounded, size: 20),
                       ),
                     ],
-                  );
-                },
-              ),
-              sectionTitle('Sayfa'),
-              if (widget.note != null)
+                  ),
+                ),
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 6),
+                    decoration: BoxDecoration(
+                      color: menuTheme.colorScheme.onSurfaceVariant.withValues(
+                        alpha: 0.35,
+                      ),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                sectionTitle('Yazı'),
                 ListTile(
-                  leading: const Icon(Icons.history_rounded),
-                  title: const Text('Değişiklik geçmişi'),
+                  leading: const Icon(Icons.text_format_rounded),
+                  title: const Text('Sayfa yazı tipi'),
+                  subtitle: const Text('Tüm metinlerin yazı tipi'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    _showChangeLog();
+                    _choosePageFont();
                   },
                 ),
-              ListTile(
-                leading: const Icon(Icons.arrow_back_rounded),
-                title: const Text('Geri okunu göster'),
-                trailing: Icon(
-                  _showBackButton
-                      ? Icons.check_circle_rounded
-                      : Icons.circle_outlined,
-                  color: _showBackButton
-                      ? menuTheme.colorScheme.primary
-                      : menuTheme.colorScheme.onSurfaceVariant,
+                ListTile(
+                  leading: const Icon(Icons.title_rounded),
+                  title: const Text('Bölüm başlığı stili'),
+                  subtitle: const Text('Renk ve boyut'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _chooseTextSectionsHeaderStyle();
+                  },
                 ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _toggleBackButtonPreference();
-                },
-              ),
-              if (_imagesFilePaths.isNotEmpty ||
-                  _videos.any((video) => video.thumbnailFilePath.isNotEmpty))
+                ListTile(
+                  leading: const Icon(Icons.format_color_text_rounded),
+                  title: const Text('Metin rengi'),
+                  subtitle: const Text('Sayfadaki tüm metinler'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _choosePageTextColor();
+                  },
+                ),
+                sectionTitle('Renk ve görünüm'),
+                ListTile(
+                  leading: const Icon(Icons.palette_outlined),
+                  title: const Text('Sayfa rengi'),
+                  trailing: Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: Color(_selectedColor),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: menuTheme.colorScheme.outlineVariant,
+                      ),
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _chooseNoteColor();
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.tune_rounded),
+                  title: const Text('Alt çubuk görünümü'),
+                  subtitle: const Text('Saydamlık, gölge ve renk'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showNoteBottomBarSettings();
+                  },
+                ),
+                // Tüm buzlu cam yüzeylerin saydamlığı tek pencereden ayarlanır.
+                ListTile(
+                  leading: const Icon(Icons.blur_on_rounded),
+                  title: const Text('Frosted glass sliders'),
+                  subtitle: const Text('Menü, diyalog ve cam saydamlığı'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    FrostedGlassSettingsDialog.show(context);
+                  },
+                ),
+                // ── Yapay Zeka ──
+                ValueListenableBuilder<AiStatusSnapshot>(
+                  valueListenable: AiService.statusNotifier,
+                  builder: (context, status, _) {
+                    final color = switch (status.status) {
+                      AiStatus.ready => Colors.green,
+                      AiStatus.quota => Colors.orange,
+                      AiStatus.offline => Colors.redAccent,
+                      AiStatus.unknown => Colors.blueGrey,
+                    };
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        sectionTitle('Yapay Zeka'),
+                        ListTile(
+                          leading: _isTestingAiConnection
+                              ? SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: color,
+                                  ),
+                                )
+                              : Icon(Icons.circle, size: 14, color: color),
+                          title: const Text('AI bağlantı durumu'),
+                          subtitle: Text(
+                            _isTestingAiConnection
+                                ? 'Bağlantı test ediliyor…'
+                                : '${status.message}\nDokunarak bağlantıyı test et',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: _isTestingAiConnection
+                              ? null
+                              : () {
+                                  Navigator.pop(ctx);
+                                  _testAiConnection();
+                                },
+                        ),
+                        ListTile(
+                          leading: const Icon(
+                            Icons.auto_awesome_rounded,
+                            color: Colors.amber,
+                          ),
+                          title: const Text('Bu notu AI ile indeksle'),
+                          subtitle: const Text(
+                            'Özet ve etiketleri yeniden üret',
+                          ),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            _indexNoteWithAi();
+                          },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.settings_suggest_rounded),
+                          title: const Text('AI Ayarları'),
+                          subtitle: const Text(
+                            'Sağlayıcı, anahtar, model ve indeksleme',
+                          ),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            showDialog<bool>(
+                              context: context,
+                              builder: (_) => const AiSettingsDialog(),
+                            );
+                          },
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                sectionTitle('Sayfa'),
+                if ((_persistedNote ?? widget.note) != null)
+                  ListTile(
+                    leading: const Icon(Icons.history_rounded),
+                    title: const Text('Değişiklik geçmişi'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showChangeLog();
+                    },
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.arrow_back_rounded),
+                  title: const Text('Geri okunu göster'),
+                  trailing: Icon(
+                    _showBackButton
+                        ? Icons.check_circle_rounded
+                        : Icons.circle_outlined,
+                    color: _showBackButton
+                        ? menuTheme.colorScheme.primary
+                        : menuTheme.colorScheme.onSurfaceVariant,
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _toggleBackButtonPreference();
+                  },
+                ),
+                if (_imagesFilePaths.isNotEmpty ||
+                    _videos.any((video) => video.thumbnailFilePath.isNotEmpty))
+                  ListTile(
+                    leading: const Icon(
+                      Icons.photo_size_select_actual_outlined,
+                    ),
+                    title: const Text('Not kapağını seç'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _chooseCoverThumbnail();
+                    },
+                  ),
+                // Tüm arka plan eylemleri tek girişte toplanır.
+                ListTile(
+                  leading: const Icon(Icons.wallpaper_outlined),
+                  title: const Text('Arka plan'),
+                  subtitle: Text(
+                    _backgroundImagePath == null
+                        ? 'Resim seç, opaklık ve hizalama'
+                        : 'Resmi değiştir, opaklık ve hizalama',
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showBackgroundMenu();
+                  },
+                ),
                 ListTile(
                   leading: const Icon(Icons.photo_size_select_actual_outlined),
-                  title: const Text('Not kapağını seç'),
+                  title: const Text('Fotoğraf boyutu'),
+                  subtitle: Text('$_photoWidth × $_photoHeight px'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    _chooseCoverThumbnail();
+                    _choosePhotoSize();
                   },
                 ),
-              // Tüm arka plan eylemleri tek girişte toplanır.
-              ListTile(
-                leading: const Icon(Icons.wallpaper_outlined),
-                title: const Text('Arka plan'),
-                subtitle: Text(
-                  _backgroundImagePath == null
-                      ? 'Resim seç, opaklık ve hizalama'
-                      : 'Resmi değiştir, opaklık ve hizalama',
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showBackgroundMenu();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.photo_size_select_actual_outlined),
-                title: const Text('Fotoğraf boyutu'),
-                subtitle: Text('$_photoWidth × $_photoHeight px'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _choosePhotoSize();
-                },
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -3740,21 +4008,42 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   Future<void> _showNoteBackgroundAppearance() async {
-    final result = await showNoteBackgroundAppearanceDialog(
+    final result = await showDialog<BackgroundDisplaySettings>(
       context: context,
-      previewPath: _backgroundImagePath,
-      initialOpacity: _noteBackgroundOpacity,
-      initialFit: _noteBackgroundFit,
-      initialAlignment: _noteBackgroundAlignment,
+      builder: (_) => BackgroundDisplaySettingsDialog(
+        imagePath: _backgroundImagePath,
+        isLockScreen: false,
+        title: 'Bu notun arka plan görünümü',
+        initialSettings: _noteBackgroundDisplaySettings,
+      ),
     );
     if (result == null || !mounted) return;
     setState(() {
-      _noteBackgroundOpacity = result.$1;
-      _noteBackgroundFit = result.$2;
-      _noteBackgroundAlignment = result.$3;
+      _noteBackgroundDisplaySettings = result;
+      _noteBackgroundOpacity = result.opacity;
+      _noteBackgroundFit = result.fit;
+      _noteBackgroundAlignment = result.alignmentY < -0.33
+          ? 'top'
+          : result.alignmentY > 0.33
+          ? 'bottom'
+          : 'center';
       _hasCustomNoteBackgroundAppearance = true;
     });
   }
+
+  Map<String, dynamic> _backgroundDisplaySettingsToMap(
+    BackgroundDisplaySettings settings,
+  ) => {
+    'opacity': settings.opacity,
+    'fit': settings.fit,
+    'alignmentX': settings.alignmentX,
+    'alignmentY': settings.alignmentY,
+    'zoom': settings.zoom,
+    'overlayMode': settings.overlayMode,
+    'overlayOpacity': settings.overlayOpacity,
+    'blur': settings.blur,
+    'blurredContainFill': settings.blurredContainFill,
+  };
 
   /// Arka planla ilgili tüm eylemler tek bir yol üzerinden yönetilir:
   /// resim seç/değiştir, resmi kaldır ve görünüm (opaklık/yerleşim).
@@ -3810,8 +4099,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
               ListTile(
                 leading: const Icon(Icons.tune_rounded),
                 title: const Text('Arka plan görünümü'),
-                subtitle: const Text('Opaklık, yerleşim ve hizalama'),
-                onTap: () {
+                  subtitle: const Text(
+                    'Opaklık, kadraj, yakınlaştırma ve efektler',
+                  ),
+                  onTap: () {
                   Navigator.pop(ctx);
                   _showNoteBackgroundAppearance();
                 },
@@ -4061,10 +4352,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           onRemoveFromCurrentNote(currentNote);
           currentNote.aiItemAnalyses.removeWhere((key, analysis) {
             if (analysis.itemType == 'group') {
-              return analysis.members.any((member) =>
-                  transferredAnalysisKeys.contains(
-                    aiItemAnalysisKey(member.itemType, member.itemId),
-                  ));
+              return analysis.members.any(
+                (member) => transferredAnalysisKeys.contains(
+                  aiItemAnalysisKey(member.itemType, member.itemId),
+                ),
+              );
             }
             return transferredAnalysisKeys.contains(key);
           });
@@ -4111,7 +4403,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         final memberKeys = analysis.members
             .map((member) => aiItemAnalysisKey(member.itemType, member.itemId))
             .toSet();
-        if (memberKeys.isNotEmpty && memberKeys.every(transferredKeys.contains)) {
+        if (memberKeys.isNotEmpty &&
+            memberKeys.every(transferredKeys.contains)) {
           target.aiItemAnalyses[aiItemAnalysisKey('group', analysis.itemId)] =
               analysis;
         }
@@ -4121,6 +4414,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       if (transferredKeys.contains(key)) target.aiItemAnalyses[key] = analysis;
     }
   }
+
   String _pathForSelectedMedia(_SelectedMedia media) {
     switch (media.type) {
       case _SelectableMediaType.image:
@@ -4490,7 +4784,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         path,
         name,
       );
-      if (!mounted) return;
+      if (renamedPath != path) _pendingRenamedMediaPaths.add(renamedPath);
+      if (!mounted) {
+        unawaited(_cleanupPendingRenamedMedia());
+        return;
+      }
       final actualName = NoteShareService.fileNameForPath(renamedPath);
       setState(() {
         _replaceAiItemName(
@@ -4518,7 +4816,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         item.filePath,
         newName,
       );
-      if (!mounted) return;
+      if (newPath != item.filePath) _pendingRenamedMediaPaths.add(newPath);
+      if (!mounted) {
+        unawaited(_cleanupPendingRenamedMedia());
+        return;
+      }
       final actualName = NoteShareService.fileNameForPath(newPath);
       setState(() {
         _replaceAiItemName('audio', item.id, item.name, actualName);
@@ -4539,7 +4841,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         item.filePath,
         newName,
       );
-      if (!mounted) return;
+      if (newPath != item.filePath) _pendingRenamedMediaPaths.add(newPath);
+      if (!mounted) {
+        unawaited(_cleanupPendingRenamedMedia());
+        return;
+      }
       final actualName = NoteShareService.fileNameForPath(newPath);
       setState(() {
         _replaceAiItemName('document', item.id, item.name, actualName);
@@ -4559,7 +4865,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         item.filePath,
         newName,
       );
-      if (!mounted) return;
+      if (newPath != item.filePath) _pendingRenamedMediaPaths.add(newPath);
+      if (!mounted) {
+        unawaited(_cleanupPendingRenamedMedia());
+        return;
+      }
       final actualName = NoteShareService.fileNameForPath(newPath);
       setState(() {
         _replaceAiItemName('video', item.id, item.name, actualName);
@@ -4635,6 +4945,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   // ──────────────────────────────────────────────────────────────────────────
   Future<void> _openFullScreenImage(int initialIndex) async {
     final pageController = PageController(initialPage: initialIndex);
+    Timer? hideTimer;
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     try {
       if (!mounted) return;
@@ -4643,9 +4954,43 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         useSafeArea: false,
         builder: (dialogContext) {
           var currentIndex = initialIndex;
+          var controlsVisible = true;
           return StatefulBuilder(
             builder: (context, setDialogState) {
               final safeInsets = MediaQuery.viewPaddingOf(context);
+
+              void scheduleHide() {
+                hideTimer?.cancel();
+                hideTimer = Timer(const Duration(seconds: 4), () {
+                  if (!context.mounted) return;
+                  if (controlsVisible) {
+                    setDialogState(() => controlsVisible = false);
+                  }
+                });
+              }
+
+              void showControls() {
+                setDialogState(() => controlsVisible = true);
+                scheduleHide();
+              }
+
+              void toggleControls() {
+                if (controlsVisible) {
+                  hideTimer?.cancel();
+                  setDialogState(() => controlsVisible = false);
+                } else {
+                  showControls();
+                }
+              }
+
+              scheduleHide();
+
+              Widget chrome({required Widget child}) => AnimatedOpacity(
+                opacity: controlsVisible ? 1 : 0,
+                duration: const Duration(milliseconds: 180),
+                child: IgnorePointer(ignoring: !controlsVisible, child: child),
+              );
+
               return Dialog(
                 backgroundColor: Colors.black.withValues(alpha: 0.95),
                 insetPadding: EdgeInsets.zero,
@@ -4657,96 +5002,253 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                         controller: pageController,
                         itemCount: _imageCount,
                         onPageChanged: (index) {
-                          setDialogState(() => currentIndex = index);
+                          setDialogState(() {
+                            currentIndex = index;
+                            controlsVisible = true;
+                          });
+                          scheduleHide();
                         },
-                        itemBuilder: (context, index) => InteractiveViewer(
-                          key: ValueKey(_imagesFilePaths[index]),
-                          minScale: 1,
-                          maxScale: 4,
-                          child: NoteFileImage(
-                            path: _imagesFilePaths[index],
-                            fit: BoxFit.contain,
-                            width: double.infinity,
-                            height: double.infinity,
+                        itemBuilder: (context, index) => GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: toggleControls,
+                          child: InteractiveViewer(
+                            key: ValueKey(_imagesFilePaths[index]),
+                            minScale: 1,
+                            maxScale: 4,
+                            child: NoteFileImage(
+                              path: _imagesFilePaths[index],
+                              fit: BoxFit.contain,
+                              width: double.infinity,
+                              height: double.infinity,
+                            ),
                           ),
                         ),
                       ),
+                      // Üst şerit: sayaç + buzlu cam işlem menüsü + kapat.
                       Positioned(
                         top: safeInsets.top + 8,
+                        left: safeInsets.left + 8,
                         right: safeInsets.right + 8,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: const Icon(
-                                Icons.drive_file_move_outlined,
-                                color: Colors.white,
-                                size: 26,
+                        child: chrome(
+                          child: Row(
+                            children: [
+                              const SizedBox(width: 88),
+                              Expanded(
+                                child: Center(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black54,
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      '${currentIndex + 1} / $_imageCount',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                              tooltip: 'Başka Nota Kopyala / Taşı',
-                              onPressed: () {
-                                Navigator.pop(dialogContext);
-                                _transferImage(currentIndex);
-                              },
-                            ),
-                            IconButton(
-                              icon: const Icon(
-                                Icons.close,
-                                color: Colors.white,
-                                size: 28,
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.45),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: GlassPopupMenuButton<String>(
+                                  tooltip: 'Fotoğraf işlemleri',
+                                  icon: const Icon(
+                                    Icons.more_vert_rounded,
+                                    color: Colors.white,
+                                  ),
+                                  onSelected: (value) async {
+                                    if (currentIndex >= _imageCount) return;
+                                    final index = currentIndex;
+                                    final path = _imagesFilePaths[index];
+                                    final name =
+                                        _imageDisplayNames[path] ??
+                                        'Fotoğraf ${index + 1}';
+                                    Navigator.pop(dialogContext);
+                                    switch (value) {
+                                      case 'rename':
+                                        await _renameImage(path);
+                                      case 'ai':
+                                        await _runOrShowItemAnalysis(
+                                          itemType: 'image',
+                                          itemId: path,
+                                          itemName: name,
+                                        );
+                                      case 'ai_reanalyze':
+                                        await _runOrShowItemAnalysis(
+                                          itemType: 'image',
+                                          itemId: path,
+                                          itemName: name,
+                                          forceReanalysis: true,
+                                        );
+                                      case 'share':
+                                        await _shareFiles(
+                                          [path],
+                                          text: _aiShareTextForItem(
+                                            'image',
+                                            path,
+                                            name,
+                                          ),
+                                          subject: name,
+                                          names: {path: name},
+                                        );
+                                      case 'transfer':
+                                        _transferImage(index);
+                                      case 'delete':
+                                        setState(() => _removeImage(index));
+                                    }
+                                  },
+                                  itemBuilder: (ctx) {
+                                    final path = _imagesFilePaths[currentIndex];
+                                    final hasAnalysis = _hasAiAnalysisFor(
+                                      'image',
+                                      path,
+                                    );
+                                    return [
+                                      const PopupMenuItem(
+                                        value: 'rename',
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.edit_outlined, size: 18),
+                                            SizedBox(width: 8),
+                                            Text('Yeniden Adlandır'),
+                                          ],
+                                        ),
+                                      ),
+                                      PopupMenuItem(
+                                        value: 'ai',
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              hasAnalysis
+                                                  ? Icons.auto_awesome
+                                                  : Icons.auto_awesome_outlined,
+                                              size: 18,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              hasAnalysis
+                                                  ? 'AI sonucunu göster'
+                                                  : 'AI ile incele',
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (hasAnalysis)
+                                        const PopupMenuItem(
+                                          value: 'ai_reanalyze',
+                                          child: Row(
+                                            children: [
+                                              Icon(
+                                                Icons.refresh_rounded,
+                                                size: 18,
+                                              ),
+                                              SizedBox(width: 8),
+                                              Text('AI ile yeniden incele'),
+                                            ],
+                                          ),
+                                        ),
+                                      const PopupMenuItem(
+                                        value: 'share',
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.share_outlined,
+                                              size: 18,
+                                            ),
+                                            SizedBox(width: 8),
+                                            Text('Paylaş'),
+                                          ],
+                                        ),
+                                      ),
+                                      const PopupMenuItem(
+                                        value: 'transfer',
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.drive_file_move_outlined,
+                                              size: 18,
+                                            ),
+                                            SizedBox(width: 8),
+                                            Text('Başka Nota Aktar'),
+                                          ],
+                                        ),
+                                      ),
+                                      PopupMenuItem(
+                                        value: 'delete',
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.delete_outline,
+                                              size: 18,
+                                              color: Colors.redAccent,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            const Text(
+                                              'Sil',
+                                              style: TextStyle(
+                                                color: Colors.redAccent,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ];
+                                  },
+                                ),
                               ),
-                              onPressed: () => Navigator.pop(dialogContext),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Positioned(
-                        top: safeInsets.top + 12,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black54,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '${currentIndex + 1} / $_imageCount',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                            ),
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.close,
+                                  color: Colors.white,
+                                  size: 28,
+                                ),
+                                tooltip: 'Kapat',
+                                onPressed: () => Navigator.pop(dialogContext),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                       if (currentIndex > 0)
                         Positioned(
                           left: safeInsets.left + 10,
-                          child: IconButton(
-                            icon: const Icon(
-                              Icons.chevron_left,
-                              color: Colors.white,
-                              size: 40,
-                            ),
-                            onPressed: () => pageController.previousPage(
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOut,
+                          child: chrome(
+                            child: IconButton(
+                              icon: const Icon(
+                                Icons.chevron_left,
+                                color: Colors.white,
+                                size: 40,
+                              ),
+                              onPressed: () => pageController.previousPage(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOut,
+                              ),
                             ),
                           ),
                         ),
                       if (currentIndex < _imageCount - 1)
                         Positioned(
                           right: safeInsets.right + 10,
-                          child: IconButton(
-                            icon: const Icon(
-                              Icons.chevron_right,
-                              color: Colors.white,
-                              size: 40,
-                            ),
-                            onPressed: () => pageController.nextPage(
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOut,
+                          child: chrome(
+                            child: IconButton(
+                              icon: const Icon(
+                                Icons.chevron_right,
+                                color: Colors.white,
+                                size: 40,
+                              ),
+                              onPressed: () => pageController.nextPage(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOut,
+                              ),
                             ),
                           ),
                         ),
@@ -4759,6 +5261,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         },
       );
     } finally {
+      hideTimer?.cancel();
       pageController.dispose();
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
@@ -4861,11 +5364,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           paths.add(item.id);
           final imageName = _imageDisplayNames[item.id] ?? 'Fotoğraf';
           names[item.id] = imageName;
-          final imageComment = _aiShareTextForItem(
-            'image',
-            item.id,
-            imageName,
-          );
+          final imageComment = _aiShareTextForItem('image', item.id, imageName);
           if (imageComment != null) textParts.add(imageComment);
         case _SelectableMediaType.audio:
           final index = _audios.indexWhere((audio) => audio.id == item.id);
@@ -5113,7 +5612,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   // ──────────────────────────────────────────────────────────────────────────
   // KAYDET — sadece değişiklik varsa updatedAt güncellenir
   // ──────────────────────────────────────────────────────────────────────────
-  Future<void> _saveNote({String? nextNoteId}) async {
+  Future<void> _saveNote({
+    String? nextNoteId,
+    bool closeAfterSave = true,
+  }) async {
     final title = _titleController.text.trim();
     final textBlocks = _currentTextBlocks;
     final content = combineNoteTextBlocks(textBlocks);
@@ -5140,12 +5642,16 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final changed = _hasChanges;
 
     final noteToSave = Note(
-      id: widget.note?.id ?? now.millisecondsSinceEpoch.toString(),
+      id:
+          (_persistedNote ?? widget.note)?.id ??
+          now.millisecondsSinceEpoch.toString(),
       title: title.isEmpty ? 'Başlıksız Not' : title,
       content: content,
-      createdAt: widget.note?.createdAt ?? now,
+      createdAt: (_persistedNote ?? widget.note)?.createdAt ?? now,
       // Değişiklik yoksa eski tarihi koru
-      updatedAt: changed ? now : (widget.note?.updatedAt ?? now),
+      updatedAt: changed
+          ? now
+          : ((_persistedNote ?? widget.note)?.updatedAt ?? now),
       imagesFilePaths: _imagesFilePaths,
       imageDisplayNames: Map<String, String>.fromEntries(
         _imageDisplayNames.entries.where(
@@ -5158,6 +5664,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       backgroundImageOpacity: _noteBackgroundOpacity,
       backgroundImageFit: _noteBackgroundFit,
       backgroundImageAlignment: _noteBackgroundAlignment,
+      backgroundImageDisplaySettings: _backgroundDisplaySettingsToMap(
+        _noteBackgroundDisplaySettings,
+      ),
       hasCustomBackgroundAppearance: _hasCustomNoteBackgroundAppearance,
       bottomBarOpacity: _bottomToolbarOpacity,
       bottomBarShadow: _bottomToolbarShadow,
@@ -5171,8 +5680,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       textSectionsHeaderColorValue: _textSectionsHeaderColorValue,
       textSectionsHeaderFontSize: _textSectionsHeaderFontSize,
       isPinned: _isPinned,
-      isArchived: widget.note?.isArchived ?? false,
-      orderIndex: widget.note?.orderIndex ?? 0,
+      isArchived: (_persistedNote ?? widget.note)?.isArchived ?? false,
+      orderIndex: (_persistedNote ?? widget.note)?.orderIndex ?? 0,
       locations: List<LocationItem>.from(_locations),
       changeLogs: changed ? _buildChangeLogs() : _changeLogs,
       reminderDateTime: _reminderDateTime,
@@ -5181,7 +5690,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       aiKeywords: _aiKeywords,
       aiItemAnalyses: _currentAiItemAnalyses,
       // Elle kaydetmek, notu indeksleyen sağlayıcı bilgisini silmemeli.
-      aiEngine: widget.note?.aiEngine,
+      aiEngine: _aiEngine ?? (_persistedNote ?? widget.note)?.aiEngine,
       textBlocks: textBlocks,
     );
 
@@ -5199,6 +5708,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       freshNotes.insert(0, noteToSave);
     }
     await NoteStorage.saveNotes(freshNotes);
+    _persistedNote = noteToSave;
+    await _cleanupPendingRenamedMedia();
 
     // Alarmı ayarla veya iptal et
     if (_reminderDateTime != null &&
@@ -5242,6 +5753,16 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           ),
         ),
       );
+      return;
+    }
+
+    if (!closeAfterSave) {
+      // "Kaydet" artık nottan çıkarmaz: değişiklik geçmişi ve orijinal
+      // değerler tazelenir, editör açık kalır.
+      _changeLogs = List<ChangeLogEntry>.from(noteToSave.changeLogs);
+      _syncOriginalState();
+      setState(() => _isSaving = false);
+      _showToolSnack('Kaydedildi ✅');
       return;
     }
 
@@ -5417,7 +5938,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
               ),
             ),
             onPressed: () => Navigator.pop(ctx, 'save'),
-            child: const Text('Kaydet'),
+            child: const Text('Kaydet ve Çık'),
           ),
         ],
       ),
@@ -5489,9 +6010,6 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         ? 'Son düzenleme: ${DateFormat('d MMMM yyyy, HH:mm', 'tr_TR').format(widget.note!.updatedAt)}'
         : 'Oluşturulma: ${DateFormat('d MMMM yyyy, HH:mm', 'tr_TR').format(DateTime.now())}';
     final effectiveBackgroundPath = _backgroundImagePath;
-    final backgroundOpacity = _noteBackgroundOpacity;
-    final backgroundFit = _noteBackgroundFit;
-    final backgroundAlignment = _noteBackgroundAlignment;
 
     return PopScope(
       canPop: _isExiting || _isSaving,
@@ -5510,21 +6028,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
           children: [
             ColoredBox(color: backgroundColor),
             if (effectiveBackgroundPath != null)
-              Opacity(
-                opacity: backgroundOpacity,
-                child: NoteFileImage(
-                  path: effectiveBackgroundPath,
-                  fit: switch (backgroundFit) {
-                    'contain' => BoxFit.contain,
-                    'fill' => BoxFit.fill,
-                    _ => BoxFit.cover,
-                  },
-                  alignment: switch (backgroundAlignment) {
-                    'top' => Alignment.topCenter,
-                    'bottom' => Alignment.bottomCenter,
-                    _ => Alignment.center,
-                  },
-                ),
+              AppBackgroundImageLayer(
+                path: effectiveBackgroundPath,
+                settings: _noteBackgroundDisplaySettings,
               ),
             Scaffold(
               backgroundColor: effectiveBackgroundPath == null
@@ -5583,7 +6089,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                     ? [
                         Theme(
                           data: baseTheme,
-                          child: PopupMenuButton<String>(
+                          child: GlassPopupMenuButton<String>(
                             icon: const Icon(Icons.checklist_rounded),
                             tooltip: 'Tümünü seç veya seçimi ters çevir',
                             shape: RoundedRectangleBorder(
@@ -5622,7 +6128,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                 )
                               : const Icon(Icons.auto_awesome_outlined),
                           tooltip: 'Seçilen ekleri AI ile birlikte incele',
-                          onPressed: _aiItemsInProgress.contains('group:pending')
+                          onPressed:
+                              _aiItemsInProgress.contains('group:pending')
                               ? null
                               : _analyzeSelectedFiles,
                         ),
@@ -5686,7 +6193,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                 )
                               : const Icon(Icons.check_rounded, size: 28),
                           tooltip: 'Kaydet',
-                          onPressed: _isSaving ? null : _saveNote,
+                          onPressed: _isSaving
+                              ? null
+                              : () => _saveNote(closeAfterSave: false),
                         ),
                         const SizedBox(width: 8),
                       ],
@@ -5790,6 +6299,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                         _SelectableMediaType.image,
                                         imagePath,
                                       );
+                                      final photoOverlayScale =
+                                          (_photoHeight / 210)
+                                              .clamp(0.65, 1.5)
+                                              .toDouble();
                                       return Stack(
                                         children: [
                                           GestureDetector(
@@ -5806,29 +6319,37 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                                 : () => _openFullScreenImage(
                                                     index,
                                                   ),
-                                            child: SizedBox(
-                                              width: _photoWidth.toDouble(),
-                                              height: _photoHeight.toDouble(),
-                                              child: ClipRRect(
-                                                borderRadius:
-                                                    BorderRadius.circular(16),
-                                                child: Stack(
-                                                  fit: StackFit.expand,
-                                                  children: [
-                                                    NoteFileImage(
-                                                      path: imagePath,
-                                                      fit: BoxFit.cover,
-                                                    ),
-                                                    if (isSelected)
-                                                      ColoredBox(
-                                                        color: Theme.of(context)
-                                                            .colorScheme
-                                                            .primary
-                                                            .withValues(
-                                                              alpha: 0.24,
-                                                            ),
+                                            child: AiGlowBorder(
+                                              busy: _isItemAiBusy(
+                                                'image',
+                                                imagePath,
+                                              ),
+                                              borderRadius: 16,
+                                              child: SizedBox(
+                                                width: _photoWidth.toDouble(),
+                                                height: _photoHeight.toDouble(),
+                                                child: ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(16),
+                                                  child: Stack(
+                                                    fit: StackFit.expand,
+                                                    children: [
+                                                      NoteFileImage(
+                                                        path: imagePath,
+                                                        fit: BoxFit.cover,
                                                       ),
-                                                  ],
+                                                      if (isSelected)
+                                                        ColoredBox(
+                                                          color:
+                                                              Theme.of(context)
+                                                                  .colorScheme
+                                                                  .primary
+                                                                  .withValues(
+                                                                    alpha: 0.24,
+                                                                  ),
+                                                        ),
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -5861,11 +6382,24 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                               ),
                                             ),
                                           ),
-                                          if (_hasAiAnalysisFor('image', imagePath))
-                                            const Positioned(
+                                          if (_hasAiAnalysisFor(
+                                                'image',
+                                                imagePath,
+                                              ) ||
+                                              _isItemAiBusy('image', imagePath))
+                                            Positioned(
                                               top: 8,
                                               left: 8,
-                                              child: AiIndexedBadge(),
+                                              child: Transform.scale(
+                                                scale: photoOverlayScale,
+                                                alignment: Alignment.topLeft,
+                                                child: AiIndexedBadge(
+                                                  busy: _isItemAiBusy(
+                                                    'image',
+                                                    imagePath,
+                                                  ),
+                                                ),
+                                              ),
                                             ),
                                           if (_isSelectingMedia)
                                             Positioned(
@@ -5880,166 +6414,186 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                             Positioned(
                                               top: 8,
                                               right: 8,
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  color: Colors.black
-                                                      .withValues(alpha: 0.6),
-                                                  shape: BoxShape.circle,
-                                                ),
-                                                child: Theme(
-                                                  data: baseTheme,
-                                                  child: PopupMenuButton<String>(
-                                                    icon: const Icon(
-                                                      Icons.more_vert_rounded,
-                                                      color: Colors.white,
-                                                      size: 18,
+                                              child: Theme(
+                                                data: baseTheme,
+                                                child: GlassPopupMenuButton<String>(
+                                                  tooltip: 'Fotoğraf işlemleri',
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          16,
+                                                        ),
+                                                  ),
+                                                  clipBehavior: Clip.antiAlias,
+                                                  onSelected: (value) async {
+                                                    switch (value) {
+                                                      case 'rename':
+                                                        await _renameImage(
+                                                          imagePath,
+                                                        );
+                                                      case 'ai':
+                                                        _runOrShowItemAnalysis(
+                                                          itemType: 'image',
+                                                          itemId: imagePath,
+                                                          itemName: imageName,
+                                                        );
+                                                      case 'ai_reanalyze':
+                                                        _runOrShowItemAnalysis(
+                                                          itemType: 'image',
+                                                          itemId: imagePath,
+                                                          itemName: imageName,
+                                                          forceReanalysis: true,
+                                                        );
+                                                      case 'share':
+                                                        _shareFiles(
+                                                          [imagePath],
+                                                          text:
+                                                              _aiShareTextForItem(
+                                                                'image',
+                                                                imagePath,
+                                                                imageName,
+                                                              ),
+                                                          subject: imageName,
+                                                          names: {
+                                                            imagePath:
+                                                                imageName,
+                                                          },
+                                                        );
+                                                      case 'transfer':
+                                                        _transferImage(index);
+                                                      case 'delete':
+                                                        setState(
+                                                          () => _removeImage(
+                                                            index,
+                                                          ),
+                                                        );
+                                                    }
+                                                  },
+                                                  itemBuilder: (ctx) => [
+                                                    const PopupMenuItem(
+                                                      value: 'rename',
+                                                      child: ListTile(
+                                                        leading: Icon(
+                                                          Icons.edit_outlined,
+                                                        ),
+                                                        title: Text(
+                                                          'Yeniden Adlandır',
+                                                        ),
+                                                        contentPadding:
+                                                            EdgeInsets.zero,
+                                                      ),
                                                     ),
-                                                    iconSize: 18,
-                                                    padding: EdgeInsets.zero,
-                                                    tooltip:
-                                                        'Fotoğraf işlemleri',
-                                                    shape: RoundedRectangleBorder(
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            16,
-                                                          ),
+                                                    PopupMenuItem(
+                                                      value: 'ai',
+                                                      child: ListTile(
+                                                        leading: Icon(
+                                                          _hasAiAnalysisFor(
+                                                                'image',
+                                                                imagePath,
+                                                              )
+                                                              ? Icons
+                                                                    .auto_awesome
+                                                              : Icons
+                                                                    .auto_awesome_outlined,
+                                                        ),
+                                                        title: Text(
+                                                          _hasAiAnalysisFor(
+                                                                'image',
+                                                                imagePath,
+                                                              )
+                                                              ? 'AI sonucunu göster'
+                                                              : 'AI ile incele',
+                                                        ),
+                                                        contentPadding:
+                                                            EdgeInsets.zero,
+                                                      ),
                                                     ),
-                                                    clipBehavior:
-                                                        Clip.antiAlias,
-                                                    onSelected: (value) async {
-                                                      switch (value) {
-                                                        case 'rename':
-                                                          await _renameImage(imagePath);
-                                                        case 'ai':
-                                                          _runOrShowItemAnalysis(
-                                                            itemType: 'image',
-                                                            itemId: imagePath,
-                                                            itemName: imageName,
-                                                          );
-                                                        case 'ai_reanalyze':
-                                                          _runOrShowItemAnalysis(
-                                                            itemType: 'image',
-                                                            itemId: imagePath,
-                                                            itemName: imageName,
-                                                            forceReanalysis: true,
-                                                          );
-                                                        case 'share':
-                                                          _shareFiles([
-                                                            imagePath,
-                                                          ],
-                                                            text: _aiShareTextForItem(
-                                                              'image',
-                                                              imagePath,
-                                                              imageName,
-                                                            ),
-                                                            subject: imageName,
-                                                            names: {
-                                                              imagePath: imageName,
-                                                            },
-                                                          );
-                                                        case 'transfer':
-                                                          _transferImage(index);
-                                                        case 'delete':
-                                                          setState(
-                                                            () => _removeImage(
-                                                              index,
-                                                            ),
-                                                          );
-                                                      }
-                                                    },
-                                                    itemBuilder: (ctx) => [
-                                                      const PopupMenuItem(
-                                                        value: 'rename',
-                                                        child: ListTile(
-                                                          leading: Icon(Icons.edit_outlined),
-                                                          title: Text('Yeniden Adlandır'),
-                                                          contentPadding: EdgeInsets.zero,
-                                                        ),
-                                                      ),
+                                                    if (_hasAiAnalysisFor(
+                                                      'image',
+                                                      imagePath,
+                                                    ))
                                                       PopupMenuItem(
-                                                        value: 'ai',
+                                                        value: 'ai_reanalyze',
                                                         child: ListTile(
-                                                          leading: Icon(
-                                                            _hasAiAnalysisFor(
-                                                              'image',
-                                                              imagePath,
-                                                            )
-                                                                ? Icons.auto_awesome
-                                                                : Icons.auto_awesome_outlined,
+                                                          leading: const Icon(
+                                                            Icons
+                                                                .refresh_rounded,
                                                           ),
-                                                          title: Text(
-                                                            _hasAiAnalysisFor(
-                                                              'image',
-                                                              imagePath,
-                                                            )
-                                                                ? 'AI sonucunu göster'
-                                                                : 'AI ile incele',
+                                                          title: const Text(
+                                                            'AI ile yeniden incele',
                                                           ),
                                                           contentPadding:
                                                               EdgeInsets.zero,
                                                         ),
                                                       ),
-                                                      if (_hasAiAnalysisFor(
-                                                        'image',
-                                                        imagePath,
-                                                      ))
-                                                        PopupMenuItem(
-                                                          value: 'ai_reanalyze',
-                                                          child: ListTile(
-                                                            leading: const Icon(Icons.refresh_rounded),
-                                                            title: const Text('AI ile yeniden incele'),
-                                                            contentPadding: EdgeInsets.zero,
-                                                          ),
+                                                    const PopupMenuItem(
+                                                      value: 'share',
+                                                      child: ListTile(
+                                                        leading: Icon(
+                                                          Icons.share_outlined,
                                                         ),
-                                                      const PopupMenuItem(
-                                                        value: 'share',
-                                                        child: ListTile(
-                                                          leading: Icon(
-                                                            Icons
-                                                                .share_outlined,
-                                                          ),
-                                                          title: Text('Paylaş'),
-                                                          contentPadding:
-                                                              EdgeInsets.zero,
-                                                        ),
+                                                        title: Text('Paylaş'),
+                                                        contentPadding:
+                                                            EdgeInsets.zero,
                                                       ),
-                                                      const PopupMenuItem(
-                                                        value: 'transfer',
-                                                        child: ListTile(
-                                                          leading: Icon(
-                                                            Icons
-                                                                .drive_file_move_outlined,
-                                                          ),
-                                                          title: Text(
-                                                            'Başka Nota Aktar',
-                                                          ),
-                                                          contentPadding:
-                                                              EdgeInsets.zero,
+                                                    ),
+                                                    const PopupMenuItem(
+                                                      value: 'transfer',
+                                                      child: ListTile(
+                                                        leading: Icon(
+                                                          Icons
+                                                              .drive_file_move_outlined,
                                                         ),
+                                                        title: Text(
+                                                          'Başka Nota Aktar',
+                                                        ),
+                                                        contentPadding:
+                                                            EdgeInsets.zero,
                                                       ),
-                                                      PopupMenuItem(
-                                                        value: 'delete',
-                                                        child: ListTile(
-                                                          leading: Icon(
-                                                            Icons
-                                                                .delete_outline_rounded,
+                                                    ),
+                                                    PopupMenuItem(
+                                                      value: 'delete',
+                                                      child: ListTile(
+                                                        leading: Icon(
+                                                          Icons
+                                                              .delete_outline_rounded,
+                                                          color: Theme.of(ctx)
+                                                              .colorScheme
+                                                              .error,
+                                                        ),
+                                                        title: Text(
+                                                          'Sil',
+                                                          style: TextStyle(
                                                             color: Theme.of(ctx)
                                                                 .colorScheme
                                                                 .error,
                                                           ),
-                                                          title: Text(
-                                                            'Sil',
-                                                            style: TextStyle(
-                                                              color: Theme.of(ctx)
-                                                                  .colorScheme
-                                                                  .error,
-                                                            ),
-                                                          ),
-                                                          contentPadding:
-                                                              EdgeInsets.zero,
                                                         ),
+                                                        contentPadding:
+                                                            EdgeInsets.zero,
                                                       ),
-                                                    ],
+                                                    ),
+                                                  ],
+                                                  child: Container(
+                                                    width:
+                                                        30 * photoOverlayScale,
+                                                    height:
+                                                        30 * photoOverlayScale,
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.black
+                                                          .withValues(
+                                                            alpha: 0.6,
+                                                          ),
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                    alignment: Alignment.center,
+                                                    child: Icon(
+                                                      Icons.more_vert_rounded,
+                                                      color: Colors.white,
+                                                      size:
+                                                          18 *
+                                                          photoOverlayScale,
+                                                    ),
                                                   ),
                                                 ),
                                               ),
@@ -6073,15 +6627,30 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                         _audios[index].id,
                                       ),
                                   aiIndexedIds: _currentAiItemAnalyses.values
-                                      .where((analysis) => analysis.members.any(
-                                        (member) => member.itemType == 'audio',
-                                      ) || analysis.itemType == 'audio')
-                                      .expand((analysis) => analysis.itemType == 'audio'
-                                          ? [analysis.itemId]
-                                          : analysis.members
-                                              .where((member) => member.itemType == 'audio')
-                                              .map((member) => member.itemId))
+                                      .where(
+                                        (analysis) =>
+                                            analysis.members.any(
+                                              (member) =>
+                                                  member.itemType == 'audio',
+                                            ) ||
+                                            analysis.itemType == 'audio',
+                                      )
+                                      .expand(
+                                        (analysis) =>
+                                            analysis.itemType == 'audio'
+                                            ? [analysis.itemId]
+                                            : analysis.members
+                                                  .where(
+                                                    (member) =>
+                                                        member.itemType ==
+                                                        'audio',
+                                                  )
+                                                  .map(
+                                                    (member) => member.itemId,
+                                                  ),
+                                      )
                                       .toSet(),
+                                  aiBusyIds: _aiBusyIdsFor('audio'),
                                   onAiAction: (index) {
                                     final item = _audios[index];
                                     _runOrShowItemAnalysis(
@@ -6163,15 +6732,30 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                         _documents[index].id,
                                       ),
                                   aiIndexedIds: _currentAiItemAnalyses.values
-                                      .where((analysis) => analysis.members.any(
-                                        (member) => member.itemType == 'document',
-                                      ) || analysis.itemType == 'document')
-                                      .expand((analysis) => analysis.itemType == 'document'
-                                          ? [analysis.itemId]
-                                          : analysis.members
-                                              .where((member) => member.itemType == 'document')
-                                              .map((member) => member.itemId))
+                                      .where(
+                                        (analysis) =>
+                                            analysis.members.any(
+                                              (member) =>
+                                                  member.itemType == 'document',
+                                            ) ||
+                                            analysis.itemType == 'document',
+                                      )
+                                      .expand(
+                                        (analysis) =>
+                                            analysis.itemType == 'document'
+                                            ? [analysis.itemId]
+                                            : analysis.members
+                                                  .where(
+                                                    (member) =>
+                                                        member.itemType ==
+                                                        'document',
+                                                  )
+                                                  .map(
+                                                    (member) => member.itemId,
+                                                  ),
+                                      )
                                       .toSet(),
+                                  aiBusyIds: _aiBusyIdsFor('document'),
                                   onAiAction: (index) {
                                     final item = _documents[index];
                                     _runOrShowItemAnalysis(
@@ -6253,15 +6837,30 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                         _videos[index].id,
                                       ),
                                   aiIndexedIds: _currentAiItemAnalyses.values
-                                      .where((analysis) => analysis.members.any(
-                                        (member) => member.itemType == 'video',
-                                      ) || analysis.itemType == 'video')
-                                      .expand((analysis) => analysis.itemType == 'video'
-                                          ? [analysis.itemId]
-                                          : analysis.members
-                                              .where((member) => member.itemType == 'video')
-                                              .map((member) => member.itemId))
+                                      .where(
+                                        (analysis) =>
+                                            analysis.members.any(
+                                              (member) =>
+                                                  member.itemType == 'video',
+                                            ) ||
+                                            analysis.itemType == 'video',
+                                      )
+                                      .expand(
+                                        (analysis) =>
+                                            analysis.itemType == 'video'
+                                            ? [analysis.itemId]
+                                            : analysis.members
+                                                  .where(
+                                                    (member) =>
+                                                        member.itemType ==
+                                                        'video',
+                                                  )
+                                                  .map(
+                                                    (member) => member.itemId,
+                                                  ),
+                                      )
                                       .toSet(),
+                                  aiBusyIds: _aiBusyIdsFor('video'),
                                   onAiAction: (index) {
                                     final item = _videos[index];
                                     _runOrShowItemAnalysis(
@@ -6422,12 +7021,71 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                     color: colorScheme.onSurface,
                                   ),
                           ),
+                          const SizedBox(width: 8),
+                          ValueListenableBuilder<AiStatusSnapshot>(
+                            valueListenable: AiService.statusNotifier,
+                            builder: (context, status, _) {
+                              final aiColor = switch (status.status) {
+                                AiStatus.ready => Colors.green,
+                                AiStatus.quota => Colors.orange,
+                                AiStatus.offline => Colors.redAccent,
+                                AiStatus.unknown => Colors.blueGrey,
+                              };
+                              return Tooltip(
+                                message: _isTestingAiConnection
+                                    ? 'AI bağlantısı test ediliyor'
+                                    : 'AI bağlantısını test et • ${status.message}',
+                                child: InkWell(
+                                  onTap: _isTestingAiConnection
+                                      ? null
+                                      : _testAiConnection,
+                                  customBorder: const CircleBorder(),
+                                  child: SizedBox(
+                                    width: 44,
+                                    height: 44,
+                                    child: Center(
+                                      child: _isTestingAiConnection
+                                          ? SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: aiColor,
+                                              ),
+                                            )
+                                          : Container(
+                                              width: 12,
+                                              height: 12,
+                                              decoration: BoxDecoration(
+                                                color: aiColor,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: colorScheme.surface,
+                                                  width: 1.5,
+                                                ),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: aiColor.withValues(
+                                                      alpha: 0.45,
+                                                    ),
+                                                    blurRadius: 4,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
                           const Spacer(),
                           _buildFloatingToolButton(
                             tooltip:
                                 'Ses, video, belge, fotoğraf veya konum ekle',
                             onTap: _showNoteQuickAddMenu,
                             background: colorScheme.primary,
+                            glassAlpha: 0.78,
                             child: Icon(
                               Icons.add_rounded,
                               color: colorScheme.onPrimary,
@@ -6441,42 +7099,66 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                 ),
               ),
             ),
+            if (_isAiIndexing || _aiItemsInProgress.isNotEmpty)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 72,
+                right: 16,
+                child: IgnorePointer(
+                  child: AiActivityIndicator(
+                    label: _aiReanalyzing
+                        ? 'AI yeniden çalışıyor'
+                        : 'AI çalışıyor',
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
 
-  /// Alt çubuktaki yüzen yuvarlak düğme (çubuk zemini olmadan).
+  /// Alt çubuktaki yüzen yuvarlak düğme (buzlu cam çember).
+  ///
+  /// [glassAlpha] camın ne kadar opak olacağını belirler; ince beyaz kenar
+  /// ve arka plan bulanıklığı sayesinde not zemininin üzerinde cam gibi durur.
   Widget _buildFloatingToolButton({
     required String tooltip,
     required VoidCallback? onTap,
     required Color background,
     required Widget child,
+    double glassAlpha = 0.55,
   }) {
+    final shadow = _bottomToolbarShadow;
     return Tooltip(
       message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(50),
-          child: Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: background,
-              shape: BoxShape.circle,
-              boxShadow: [
-                if (_bottomToolbarShadow > 0)
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: _bottomToolbarShadow),
-                    blurRadius: 6 + _bottomToolbarShadow * 28,
-                    offset: const Offset(0, 2),
-                  ),
-              ],
+      child: Container(
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: [
+            if (shadow > 0)
+              BoxShadow(
+                color: Colors.black.withValues(alpha: shadow),
+                blurRadius: 6 + shadow * 28,
+                offset: const Offset(0, 2),
+              ),
+          ],
+        ),
+        child: ClipOval(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+            child: Material(
+              color: background.withValues(alpha: glassAlpha),
+              shape: CircleBorder(
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.24)),
+              ),
+              child: InkWell(
+                onTap: onTap,
+                customBorder: const CircleBorder(),
+                child: Center(child: child),
+              ),
             ),
-            child: Center(child: child),
           ),
         ),
       ),
@@ -6573,7 +7255,7 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
               else
                 Theme(
                   data: _overlayTheme(context),
-                  child: PopupMenuButton<String>(
+                  child: GlassPopupMenuButton<String>(
                     icon: Icon(
                       Icons.more_vert,
                       size: 20,

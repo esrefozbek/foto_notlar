@@ -4,6 +4,8 @@ import '../models/note.dart';
 import '../services/document_service.dart';
 import 'selection_indicator.dart';
 import 'ai_indexed_badge.dart';
+import 'ai_glow_border.dart';
+import 'glass_popup_menu.dart';
 import 'rename_item_dialog.dart';
 
 class DocumentListWidget extends StatelessWidget {
@@ -21,6 +23,9 @@ class DocumentListWidget extends StatelessWidget {
   final ValueChanged<int>? onAiReanalyze;
   final Set<String> aiIndexedIds;
 
+  /// AI isteği şu anda bu öğeler için çalışıyor; kenarlarında ışık döner.
+  final Set<String> aiBusyIds;
+
   const DocumentListWidget({
     super.key,
     required this.documents,
@@ -36,6 +41,7 @@ class DocumentListWidget extends StatelessWidget {
     this.onAiAction,
     this.onAiReanalyze,
     this.aiIndexedIds = const {},
+    this.aiBusyIds = const {},
   });
 
   Color _getExtensionColor(String ext) {
@@ -121,6 +127,7 @@ class DocumentListWidget extends StatelessWidget {
           itemBuilder: (context, index) {
             final doc = documents[index];
             final isSelected = selectedIds.contains(doc.id);
+            final aiBusy = aiBusyIds.contains(doc.id);
             final extColor = _getExtensionColor(doc.extension);
             final extIcon = _getExtensionIcon(doc.extension);
 
@@ -139,7 +146,10 @@ class DocumentListWidget extends StatelessWidget {
                       }
                     },
               borderRadius: BorderRadius.circular(14),
-              child: Container(
+              child: AiGlowBorder(
+                busy: aiBusy,
+                borderRadius: 14,
+                child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 10,
@@ -169,8 +179,15 @@ class DocumentListWidget extends StatelessWidget {
                         color: Colors.white,
                         size: 22,
                       ),
-                        if (aiIndexedIds.contains(doc.id))
-                          const Positioned(top: -4, right: -4, child: AiIndexedBadge(compact: true)),
+                        if (aiIndexedIds.contains(doc.id) || aiBusy)
+                          Positioned(
+                            top: -4,
+                            right: -4,
+                            child: AiIndexedBadge(
+                              compact: true,
+                              busy: aiBusy,
+                            ),
+                          ),
                       ])
                     ),
                     const SizedBox(width: 12),
@@ -235,7 +252,7 @@ class DocumentListWidget extends StatelessWidget {
                         accentColor: color,
                       )
                     else
-                      PopupMenuButton<String>(
+                      GlassPopupMenuButton<String>(
                         icon: Icon(
                           Icons.more_vert,
                           size: 20,
@@ -364,6 +381,7 @@ class DocumentListWidget extends StatelessWidget {
                       ),
                   ],
                 ),
+              ),
               ),
             );
           },

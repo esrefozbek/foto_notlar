@@ -13,6 +13,8 @@ import 'note_file_image.dart';
 import 'rename_item_dialog.dart';
 import 'selection_indicator.dart';
 import 'ai_indexed_badge.dart';
+import 'ai_glow_border.dart';
+import 'glass_popup_menu.dart';
 
 class VideoListWidget extends StatelessWidget {
   final List<VideoItem> videos;
@@ -30,6 +32,9 @@ class VideoListWidget extends StatelessWidget {
   final ValueChanged<int>? onAiReanalyze;
   final Set<String> aiIndexedIds;
 
+  /// AI isteği şu anda bu öğeler için çalışıyor; kenarlarında ışık döner.
+  final Set<String> aiBusyIds;
+
   const VideoListWidget({
     super.key,
     required this.videos,
@@ -46,6 +51,7 @@ class VideoListWidget extends StatelessWidget {
     this.onAiAction,
     this.onAiReanalyze,
     this.aiIndexedIds = const {},
+    this.aiBusyIds = const {},
   });
 
   Future<void> _showRenameDialog(BuildContext context, int index) async {
@@ -64,7 +70,28 @@ class VideoListWidget extends StatelessWidget {
     showDialog(
       context: context,
       useSafeArea: false,
-      builder: (ctx) => VideoPlayerDialog(videos: videos, initialIndex: index),
+      builder: (ctx) => VideoPlayerDialog(
+        videos: videos,
+        initialIndex: index,
+        hasAiAnalysis: (i) =>
+            i >= 0 && i < videos.length && aiIndexedIds.contains(videos[i].id),
+        onMenuAction: (action, i) {
+          switch (action) {
+            case 'rename':
+              _showRenameDialog(context, i);
+            case 'share':
+              onShare?.call(i);
+            case 'transfer':
+              onTransfer?.call(i);
+            case 'ai':
+              onAiAction?.call(i);
+            case 'ai_reanalyze':
+              onAiReanalyze?.call(i);
+            case 'delete':
+              onDelete(i);
+          }
+        },
+      ),
     );
   }
 
@@ -148,317 +175,334 @@ class VideoListWidget extends StatelessWidget {
           itemBuilder: (context, index) {
             final video = videos[index];
             final isSelected = selectedIds.contains(video.id);
+            final aiBusy = aiBusyIds.contains(video.id);
             return GestureDetector(
               onLongPress: onItemLongPress == null
                   ? null
                   : () => onItemLongPress!(index),
               onTap: selectionMode ? () => onSelectionTap?.call(index) : null,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? accentColor.withValues(alpha: 0.1)
-                      : Colors.red.withValues(alpha: 0.05),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isSelected
-                        ? accentColor
-                        : Colors.red.withValues(alpha: 0.2),
-                    width: isSelected ? 2 : 1,
+              child: AiGlowBorder(
+                busy: aiBusy,
+                borderRadius: 14,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
                   ),
-                ),
-                child: Row(
-                  children: [
-                    // Oynat butonu
-                    InkWell(
-                      onTap: selectionMode
-                          ? () => onSelectionTap?.call(index)
-                          : () => _openVideoPlayer(context, index),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          color: Colors.red.shade700,
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.red.withValues(alpha: 0.3),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
-                        ),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (video.thumbnailFilePath.isNotEmpty)
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(12),
-                                child: NoteFileImage(
-                                  path: video.thumbnailFilePath,
-                                  fit: BoxFit.cover,
-                                ),
-                              )
-                            else
-                              const Icon(
-                                Icons.videocam_rounded,
-                                color: Colors.white,
-                                size: 26,
-                              ),
-                            if (video.thumbnailFilePath.isNotEmpty)
-                              Positioned(
-                                right: 4,
-                                bottom: 4,
-                                child: Container(
-                                  width: 22,
-                                  height: 22,
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.65),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.play_arrow_rounded,
-                                    color: Colors.white,
-                                    size: 17,
-                                  ),
-                                ),
-                              )
-                            else
-                              const Center(
-                                child: Icon(
-                                  Icons.play_circle_fill_rounded,
-                                  color: Colors.white,
-                                  size: 28,
-                                ),
-                              ),
-                                                          if (aiIndexedIds.contains(video.id))
-                                  const Positioned(top: 4, right: 4, child: AiIndexedBadge(compact: true)),
-],
-                        ),
-                      ),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? accentColor.withValues(alpha: 0.1)
+                        : Colors.red.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isSelected
+                          ? accentColor
+                          : Colors.red.withValues(alpha: 0.2),
+                      width: isSelected ? 2 : 1,
                     ),
-                    const SizedBox(width: 12),
-
-                    // Bilgiler
-                    Expanded(
-                      child: InkWell(
+                  ),
+                  child: Row(
+                    children: [
+                      // Oynat butonu
+                      InkWell(
                         onTap: selectionMode
                             ? () => onSelectionTap?.call(index)
                             : () => _openVideoPlayer(context, index),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              video.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          width: 72,
+                          height: 72,
+                          decoration: BoxDecoration(
+                            color: Colors.red.shade700,
+                            borderRadius: BorderRadius.circular(12),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.red.withValues(alpha: 0.3),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
                               ),
-                            ),
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 5,
-                                    vertical: 1,
+                            ],
+                          ),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (video.thumbnailFilePath.isNotEmpty)
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(12),
+                                  child: NoteFileImage(
+                                    path: video.thumbnailFilePath,
+                                    fit: BoxFit.cover,
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.red.withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    'MP4 / VİDEO',
-                                    style: TextStyle(
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.bold,
-                                      color: accentColor,
+                                )
+                              else
+                                const Icon(
+                                  Icons.videocam_rounded,
+                                  color: Colors.white,
+                                  size: 26,
+                                ),
+                              if (video.thumbnailFilePath.isNotEmpty)
+                                Positioned(
+                                  right: 4,
+                                  bottom: 4,
+                                  child: Container(
+                                    width: 22,
+                                    height: 22,
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.65,
+                                      ),
+                                      shape: BoxShape.circle,
                                     ),
+                                    child: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      color: Colors.white,
+                                      size: 17,
+                                    ),
+                                  ),
+                                )
+                              else
+                                const Center(
+                                  child: Icon(
+                                    Icons.play_circle_fill_rounded,
+                                    color: Colors.white,
+                                    size: 28,
                                   ),
                                 ),
-                                if (video.sizeBytes > 0) ...[
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    _formatSize(video.sizeBytes),
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
+                              if (aiIndexedIds.contains(video.id) || aiBusy)
+                                Positioned(
+                                  top: 4,
+                                  right: 4,
+                                  child: AiIndexedBadge(
+                                    compact: true,
+                                    busy: aiBusy,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+
+                      // Bilgiler
+                      Expanded(
+                        child: InkWell(
+                          onTap: selectionMode
+                              ? () => onSelectionTap?.call(index)
+                              : () => _openVideoPlayer(context, index),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                video.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 1,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.red.withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      'MP4 / VİDEO',
+                                      style: TextStyle(
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.bold,
+                                        color: accentColor,
+                                      ),
                                     ),
                                   ),
+                                  if (video.sizeBytes > 0) ...[
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _formatSize(video.sizeBytes),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // Menü
+                      if (selectionMode)
+                        SelectionIndicator(
+                          isSelected: isSelected,
+                          accentColor: accentColor,
+                        )
+                      else
+                        GlassPopupMenuButton<String>(
+                          icon: Icon(
+                            Icons.more_vert,
+                            size: 20,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                          onSelected: (val) {
+                            if (val == 'play') {
+                              _openVideoPlayer(context, index);
+                            } else if (val == 'open_system') {
+                              _openInSystemPlayer(context, video);
+                            } else if (val == 'rename') {
+                              _showRenameDialog(context, index);
+                            } else if (val == 'transfer') {
+                              onTransfer?.call(index);
+                            } else if (val == 'share') {
+                              onShare?.call(index);
+                            } else if (val == 'ai') {
+                              onAiAction?.call(index);
+                            } else if (val == 'ai_reanalyze') {
+                              onAiReanalyze?.call(index);
+                            } else if (val == 'thumbnail') {
+                              onGenerateThumbnail?.call(index);
+                            } else if (val == 'delete') {
+                              onDelete(index);
+                            }
+                          },
+                          itemBuilder: (_) => [
+                            if (video.thumbnailFilePath.isEmpty &&
+                                onGenerateThumbnail != null)
+                              const PopupMenuItem(
+                                value: 'thumbnail',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.image_search_outlined, size: 18),
+                                    SizedBox(width: 8),
+                                    Text('Önizlemeyi oluştur'),
+                                  ],
+                                ),
+                              ),
+                            const PopupMenuItem(
+                              value: 'play',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.play_arrow_rounded,
+                                    size: 18,
+                                    color: Colors.red,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text('Uygulamada Oynat'),
+                                ],
+                              ),
+                            ),
+                            if (!kIsWeb)
+                              const PopupMenuItem(
+                                value: 'open_system',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.open_in_new_rounded, size: 18),
+                                    SizedBox(width: 8),
+                                    Text('Cihaz Oynatıcısında Aç'),
+                                  ],
+                                ),
+                              ),
+                            const PopupMenuItem(
+                              value: 'rename',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.edit_outlined, size: 18),
+                                  SizedBox(width: 8),
+                                  Text('Yeniden Adlandır'),
+                                ],
+                              ),
+                            ),
+                            if (onShare != null)
+                              const PopupMenuItem(
+                                value: 'share',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.share_outlined, size: 18),
+                                    SizedBox(width: 8),
+                                    Text('Paylaş'),
+                                  ],
+                                ),
+                              ),
+                            if (onTransfer != null)
+                              const PopupMenuItem(
+                                value: 'transfer',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.drive_file_move_outlined,
+                                      size: 18,
+                                    ),
+                                    SizedBox(width: 8),
+                                    Text('Başka Nota Kopyala / Taşı'),
+                                  ],
+                                ),
+                              ),
+                            if (onAiAction != null)
+                              PopupMenuItem(
+                                value: 'ai',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      aiIndexedIds.contains(video.id)
+                                          ? Icons.auto_awesome
+                                          : Icons.auto_awesome_outlined,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      aiIndexedIds.contains(video.id)
+                                          ? 'AI sonucunu göster'
+                                          : 'AI ile incele',
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (onAiReanalyze != null &&
+                                aiIndexedIds.contains(video.id))
+                              const PopupMenuItem(
+                                value: 'ai_reanalyze',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.refresh_rounded, size: 18),
+                                    SizedBox(width: 8),
+                                    Text('AI ile yeniden incele'),
+                                  ],
+                                ),
+                              ),
+                            const PopupMenuItem(
+                              value: 'delete',
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.delete_outline,
+                                    size: 18,
+                                    color: Colors.redAccent,
+                                  ),
+                                  SizedBox(width: 8),
+                                  Text(
+                                    'Sil',
+                                    style: TextStyle(color: Colors.redAccent),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
                         ),
-                      ),
-                    ),
-
-                    // Menü
-                    if (selectionMode)
-                      SelectionIndicator(
-                        isSelected: isSelected,
-                        accentColor: accentColor,
-                      )
-                    else
-                      PopupMenuButton<String>(
-                        icon: Icon(
-                          Icons.more_vert,
-                          size: 20,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                        onSelected: (val) {
-                          if (val == 'play') {
-                            _openVideoPlayer(context, index);
-                          } else if (val == 'open_system') {
-                            _openInSystemPlayer(context, video);
-                          } else if (val == 'rename') {
-                            _showRenameDialog(context, index);
-                          } else if (val == 'transfer') {
-                            onTransfer?.call(index);
-                          } else if (val == 'share') {
-                            onShare?.call(index);
-                          } else if (val == 'ai') {
-                            onAiAction?.call(index);
-                          } else if (val == 'ai_reanalyze') {
-                            onAiReanalyze?.call(index);
-                          } else if (val == 'thumbnail') {
-                            onGenerateThumbnail?.call(index);
-                          } else if (val == 'delete') {
-                            onDelete(index);
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          if (video.thumbnailFilePath.isEmpty &&
-                              onGenerateThumbnail != null)
-                            const PopupMenuItem(
-                              value: 'thumbnail',
-                              child: Row(
-                                children: [
-                                  Icon(Icons.image_search_outlined, size: 18),
-                                  SizedBox(width: 8),
-                                  Text('Önizlemeyi oluştur'),
-                                ],
-                              ),
-                            ),
-                          const PopupMenuItem(
-                            value: 'play',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.play_arrow_rounded,
-                                  size: 18,
-                                  color: Colors.red,
-                                ),
-                                SizedBox(width: 8),
-                                Text('Uygulamada Oynat'),
-                              ],
-                            ),
-                          ),
-                          if (!kIsWeb)
-                            const PopupMenuItem(
-                              value: 'open_system',
-                              child: Row(
-                                children: [
-                                  Icon(Icons.open_in_new_rounded, size: 18),
-                                  SizedBox(width: 8),
-                                  Text('Cihaz Oynatıcısında Aç'),
-                                ],
-                              ),
-                            ),
-                          const PopupMenuItem(
-                            value: 'rename',
-                            child: Row(
-                              children: [
-                                Icon(Icons.edit_outlined, size: 18),
-                                SizedBox(width: 8),
-                                Text('Yeniden Adlandır'),
-                              ],
-                            ),
-                          ),
-                          if (onShare != null)
-                            const PopupMenuItem(
-                              value: 'share',
-                              child: Row(
-                                children: [
-                                  Icon(Icons.share_outlined, size: 18),
-                                  SizedBox(width: 8),
-                                  Text('Paylaş'),
-                                ],
-                              ),
-                            ),
-                          if (onTransfer != null)
-                            const PopupMenuItem(
-                              value: 'transfer',
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.drive_file_move_outlined,
-                                    size: 18,
-                                  ),
-                                  SizedBox(width: 8),
-                                  Text('Başka Nota Kopyala / Taşı'),
-                                ],
-                              ),
-                            ),
-                          if (onAiAction != null)
-                            PopupMenuItem(
-                              value: 'ai',
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    aiIndexedIds.contains(video.id)
-                                        ? Icons.auto_awesome
-                                        : Icons.auto_awesome_outlined,
-                                    size: 18,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    aiIndexedIds.contains(video.id)
-                                        ? 'AI sonucunu göster'
-                                        : 'AI ile incele',
-                                  ),
-                                ],
-                              ),
-                            ),
-                          if (onAiReanalyze != null && aiIndexedIds.contains(video.id))
-                            const PopupMenuItem(
-                              value: 'ai_reanalyze',
-                              child: Row(
-                                children: [
-                                  Icon(Icons.refresh_rounded, size: 18),
-                                  SizedBox(width: 8),
-                                  Text('AI ile yeniden incele'),
-                                ],
-                              ),
-                            ),
-                            const PopupMenuItem(
-                            value: 'delete',
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.delete_outline,
-                                  size: 18,
-                                  color: Colors.redAccent,
-                                ),
-                                SizedBox(width: 8),
-                                Text(
-                                  'Sil',
-                                  style: TextStyle(color: Colors.redAccent),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             );
@@ -475,10 +519,18 @@ class VideoPlayerDialog extends StatefulWidget {
     super.key,
     required this.videos,
     required this.initialIndex,
+    this.onMenuAction,
+    this.hasAiAnalysis,
   });
 
   final List<VideoItem> videos;
   final int initialIndex;
+
+  /// Oynatıcı menüsünden seçilen işlem; oynatıcı kapatıldıktan sonra çağrılır.
+  final void Function(String action, int index)? onMenuAction;
+
+  /// Belirtilen sıradaki videonun AI analizi var mı?
+  final bool Function(int index)? hasAiAnalysis;
 
   @override
   State<VideoPlayerDialog> createState() => _VideoPlayerDialogState();
@@ -849,6 +901,102 @@ class _VideoPlayerDialogState extends State<VideoPlayerDialog> {
                   tooltip: _isFullscreen ? 'Tam ekrandan çık' : 'Tam ekran',
                   onPressed: _toggleFullscreen,
                 ),
+                if (widget.onMenuAction != null)
+                  GlassPopupMenuButton<String>(
+                    tooltip: 'Video işlemleri',
+                    icon: const Icon(
+                      Icons.more_vert_rounded,
+                      color: Colors.white,
+                    ),
+                    onSelected: (value) {
+                      final index = _currentIndex;
+                      Navigator.pop(context);
+                      widget.onMenuAction!(value, index);
+                    },
+                    itemBuilder: (ctx) {
+                      final hasAnalysis =
+                          widget.hasAiAnalysis?.call(_currentIndex) ?? false;
+                      return [
+                        const PopupMenuItem(
+                          value: 'rename',
+                          child: Row(
+                            children: [
+                              Icon(Icons.edit_outlined, size: 18),
+                              SizedBox(width: 8),
+                              Text('Yeniden Adlandır'),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'ai',
+                          child: Row(
+                            children: [
+                              Icon(
+                                hasAnalysis
+                                    ? Icons.auto_awesome
+                                    : Icons.auto_awesome_outlined,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                hasAnalysis
+                                    ? 'AI sonucunu göster'
+                                    : 'AI ile incele',
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (hasAnalysis)
+                          const PopupMenuItem(
+                            value: 'ai_reanalyze',
+                            child: Row(
+                              children: [
+                                Icon(Icons.refresh_rounded, size: 18),
+                                SizedBox(width: 8),
+                                Text('AI ile yeniden incele'),
+                              ],
+                            ),
+                          ),
+                        const PopupMenuItem(
+                          value: 'share',
+                          child: Row(
+                            children: [
+                              Icon(Icons.share_outlined, size: 18),
+                              SizedBox(width: 8),
+                              Text('Paylaş'),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'transfer',
+                          child: Row(
+                            children: [
+                              Icon(Icons.drive_file_move_outlined, size: 18),
+                              SizedBox(width: 8),
+                              Text('Başka Nota Aktar'),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'delete',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.delete_outline,
+                                size: 18,
+                                color: Colors.redAccent,
+                              ),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Sil',
+                                style: TextStyle(color: Colors.redAccent),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ];
+                    },
+                  ),
                 IconButton(
                   icon: const Icon(Icons.close, color: Colors.white),
                   onPressed: () => Navigator.pop(context),

@@ -460,6 +460,7 @@ class Note {
   double backgroundImageOpacity;
   String backgroundImageFit;
   String backgroundImageAlignment;
+  Map<String, dynamic> backgroundImageDisplaySettings;
   bool hasCustomBackgroundAppearance;
   double bottomBarOpacity;
   double bottomBarShadow;
@@ -502,6 +503,7 @@ class Note {
     this.backgroundImageOpacity = 0.18,
     this.backgroundImageFit = 'cover',
     this.backgroundImageAlignment = 'center',
+    Map<String, dynamic>? backgroundImageDisplaySettings,
     this.hasCustomBackgroundAppearance = false,
     this.bottomBarOpacity = 0.94,
     this.bottomBarShadow = 0.18,
@@ -528,6 +530,7 @@ class Note {
     this.aiEngine,
   }) : imagesFilePaths = imagesFilePaths ?? [],
        imageDisplayNames = imageDisplayNames ?? {},
+       backgroundImageDisplaySettings = backgroundImageDisplaySettings ?? {},
        audios = audios ?? [],
        documents = documents ?? [],
        videos = videos ?? [],
@@ -604,6 +607,7 @@ class Note {
     'backgroundImageOpacity': backgroundImageOpacity,
     'backgroundImageFit': backgroundImageFit,
     'backgroundImageAlignment': backgroundImageAlignment,
+    'backgroundImageDisplaySettings': backgroundImageDisplaySettings,
     'hasCustomBackgroundAppearance': hasCustomBackgroundAppearance,
     'bottomBarOpacity': bottomBarOpacity,
     'bottomBarShadow': bottomBarShadow,
@@ -726,6 +730,12 @@ class Note {
       backgroundImageFit: map['backgroundImageFit'] as String? ?? 'cover',
       backgroundImageAlignment:
           map['backgroundImageAlignment'] as String? ?? 'center',
+      backgroundImageDisplaySettings:
+          map['backgroundImageDisplaySettings'] is Map
+          ? Map<String, dynamic>.from(
+              map['backgroundImageDisplaySettings'] as Map,
+            )
+          : <String, dynamic>{},
       hasCustomBackgroundAppearance:
           map['hasCustomBackgroundAppearance'] as bool? ?? false,
       bottomBarOpacity: (map['bottomBarOpacity'] as num?)?.toDouble() ?? 0.94,

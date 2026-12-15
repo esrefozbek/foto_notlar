@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../services/ai_service.dart';
 import '../../../../services/app_background_service.dart';
 import '../../../../services/note_storage.dart';
+import '../../../../widgets/ai_activity_indicator.dart';
 import '../../../../widgets/app_background_image_layer.dart';
 import '../../../../widgets/mat_transparent.dart';
 import '../../domain/entities/note.dart';
@@ -73,10 +74,14 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
         _IndexFilter.all => true,
         _IndexFilter.online =>
           (note.aiEngine != null && note.aiEngine != 'offline') ||
-          note.aiItemAnalyses.values.any((item) => item.engine != 'offline'),
+              note.aiItemAnalyses.values.any(
+                (item) => item.engine != 'offline',
+              ),
         _IndexFilter.offline =>
           note.aiEngine == 'offline' ||
-          note.aiItemAnalyses.values.any((item) => item.engine == 'offline'),
+              note.aiItemAnalyses.values.any(
+                (item) => item.engine == 'offline',
+              ),
       };
       if (!matchesFilter) return false;
       if (query.isEmpty) return true;
@@ -126,8 +131,10 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
     int totalKeywords = 0;
     for (final note in _notes) {
       totalKeywords += note.aiKeywords.length;
-      totalKeywords += note.aiItemAnalyses.values
-          .fold<int>(0, (sum, item) => sum + item.keywords.length);
+      totalKeywords += note.aiItemAnalyses.values.fold<int>(
+        0,
+        (sum, item) => sum + item.keywords.length,
+      );
     }
 
     final backgroundColor = theme.scaffoldBackgroundColor;
@@ -327,6 +334,12 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
                   ],
                 ),
         ),
+        if (_reindexing.isNotEmpty)
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 72,
+            right: 16,
+            child: const IgnorePointer(child: AiActivityIndicator()),
+          ),
       ],
     );
   }
@@ -399,10 +412,13 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
         (note.aiVisualSummary?.isNotEmpty ?? false) ||
         (note.aiAudioTranscript?.isNotEmpty ?? false) ||
         note.aiKeywords.isNotEmpty;
-    final isOffline = note.aiEngine == 'offline' ||
+    final isOffline =
+        note.aiEngine == 'offline' ||
         (note.aiEngine == null &&
             note.aiItemAnalyses.isNotEmpty &&
-            note.aiItemAnalyses.values.every((item) => item.engine == 'offline'));
+            note.aiItemAnalyses.values.every(
+              (item) => item.engine == 'offline',
+            ));
 
     return MatGlassPanel(
       radius: 16,
@@ -514,6 +530,7 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
   }
 
   Future<void> _deleteNoteAnalysis(Note note) async {
+    final messenger = ScaffoldMessenger.of(context);
     final shouldDelete = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => MatTransparentAlertDialog(
@@ -539,7 +556,6 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
       ),
     );
     if (shouldDelete != true) return;
-    final messenger = ScaffoldMessenger.of(context);
     try {
       final removed = await NoteStorage.updateNoteById(note.id, (storedNote) {
         storedNote.aiVisualSummary = null;
@@ -568,6 +584,7 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
   }
 
   Future<void> _deleteItemAnalysis(Note note, AiItemAnalysis analysis) async {
+    final messenger = ScaffoldMessenger.of(context);
     final shouldDelete = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => MatTransparentAlertDialog(
@@ -594,7 +611,6 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
     );
     if (shouldDelete != true) return;
     final key = aiItemAnalysisKey(analysis.itemType, analysis.itemId);
-    final messenger = ScaffoldMessenger.of(context);
     try {
       final removed = await NoteStorage.updateNoteById(
         note.id,
@@ -627,9 +643,11 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
       final updated = await AiService.reanalyzeItemAnalysis(note, analysis);
       if (!mounted) return;
       setState(() {
-        note.aiItemAnalyses[
-          aiItemAnalysisKey(updated.itemType, updated.itemId)
-        ] = updated;
+        note.aiItemAnalyses[aiItemAnalysisKey(
+              updated.itemType,
+              updated.itemId,
+            )] =
+            updated;
         _reindexing.remove(progressKey);
       });
     } catch (error) {
@@ -640,7 +658,12 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
       );
     }
   }
-  Widget _buildItemAnalysisCard(Note note, AiItemAnalysis analysis, ThemeData theme) {
+
+  Widget _buildItemAnalysisCard(
+    Note note,
+    AiItemAnalysis analysis,
+    ThemeData theme,
+  ) {
     final reindexKey = 'item:${analysis.itemType}:${analysis.itemId}';
     final icon = switch (analysis.itemType) {
       'image' => Icons.photo_outlined,
@@ -653,10 +676,11 @@ class _AiIndexScreenState extends State<AiIndexScreen> {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: (analysis.members.isNotEmpty
-                ? theme.colorScheme.primaryContainer
-                : theme.colorScheme.surfaceContainerHighest)
-            .withValues(alpha: analysis.members.isNotEmpty ? 0.55 : 0.45),
+        color:
+            (analysis.members.isNotEmpty
+                    ? theme.colorScheme.primaryContainer
+                    : theme.colorScheme.surfaceContainerHighest)
+                .withValues(alpha: analysis.members.isNotEmpty ? 0.55 : 0.45),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),

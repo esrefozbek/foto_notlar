@@ -7,6 +7,7 @@ import 'screens/home_screen.dart';
 import 'screens/lock_screen.dart';
 import 'services/alarm_service.dart';
 import 'services/app_theme_controller.dart';
+import 'services/bottom_bar_shadow_controller.dart';
 import 'services/glass_settings_controller.dart';
 import 'services/note_storage.dart';
 import 'services/security_service.dart';
@@ -18,6 +19,7 @@ void main() async {
   await AlarmService.initialize();
   await AppThemeController.instance.load();
   await GlassSettingsController.instance.load();
+  await BottomBarShadowController.instance.load();
   runApp(const ProviderScope(child: PhotoNotesApp()));
 }
 
