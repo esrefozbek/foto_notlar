@@ -2,23 +2,32 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-/// AI işlemi sürerken çocuğun kenarlarında dönen bir ışık halkası çizer.
+import '../services/ai_animation_controller.dart';
+
+/// AI işlemi sürerken çocuğun kenarlarında hareketli bir ışık çizer.
 ///
 /// [busy] `false` olduğunda hiçbir ek katman eklemez; yerleşimi değiştirmez.
-/// Işık, yuvarlatılmış dikdörtgenin kenarı boyunca saat yönünde döner ve
-/// arkasında yumuşak bir parıltı bırakır.
+/// Stil, hız, parlaklık ve renk [AiAnimationController] üzerinden gelir; stüdyo
+/// önizlemesi gibi yerlerde [settings] ile geçici bir ayar verilebilir.
 class AiGlowBorder extends StatefulWidget {
   final Widget child;
   final bool busy;
   final double borderRadius;
-  final double strokeWidth;
+
+  /// Köşeler ayrı ayarlandığında (ör. fotoğraf kartı) kullanılır; verilirse
+  /// [borderRadius] yerine bu geçerlidir.
+  final BorderRadius? corners;
+
+  /// Verilmezse uygulama genelindeki AI animasyon ayarı kullanılır.
+  final AiAnimationSettings? settings;
 
   const AiGlowBorder({
     super.key,
     required this.child,
     required this.busy,
     this.borderRadius = 14,
-    this.strokeWidth = 2.2,
+    this.corners,
+    this.settings,
   });
 
   @override
@@ -29,7 +38,7 @@ class _AiGlowBorderState extends State<AiGlowBorder>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 2200),
+    duration: AiAnimationSettings.balanced.duration,
   );
 
   @override
@@ -55,48 +64,82 @@ class _AiGlowBorderState extends State<AiGlowBorder>
     super.dispose();
   }
 
+  /// Hız değiştiğinde döngüyü yeni süreyle yeniden başlatır.
+  ///
+  /// `repeat` süreyi başlatma anında sabitlediği için yalnızca `duration`
+  /// atamak yetmez; yeniden başlatma çizim sonrasına bırakılır.
+  void _syncDuration(Duration duration) {
+    if (_controller.duration == duration) return;
+    _controller.duration = duration;
+    if (!widget.busy) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.busy) return;
+      _controller.repeat();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!widget.busy) return widget.child;
 
     final scheme = Theme.of(context).colorScheme;
-    return Stack(
-      children: [
-        widget.child,
-        Positioned.fill(
-          child: IgnorePointer(
-            child: RepaintBoundary(
-              child: AnimatedBuilder(
-                animation: _controller,
-                builder: (context, _) => CustomPaint(
-                  painter: _AiGlowPainter(
-                    progress: _controller.value,
-                    radius: widget.borderRadius,
-                    strokeWidth: widget.strokeWidth,
-                    accent: scheme.primary,
-                    highlight: Colors.amber.shade300,
+    return ListenableBuilder(
+      listenable: AiAnimationController.instance,
+      builder: (context, _) {
+        final resolved =
+            widget.settings ?? AiAnimationController.instance.settings;
+        _syncDuration(resolved.duration);
+        final accent = resolved.colorValue == null
+            ? scheme.primary
+            : Color(resolved.colorValue!);
+        final highlight = Color.lerp(accent, Colors.white, 0.55)!;
+        final corners =
+            widget.corners ?? BorderRadius.circular(widget.borderRadius);
+        return Stack(
+          children: [
+            widget.child,
+            Positioned.fill(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: AnimatedBuilder(
+                    animation: _controller,
+                    builder: (context, _) => CustomPaint(
+                      painter: _AiGlowPainter(
+                        progress: _controller.value,
+                        corners: corners,
+                        strokeWidth: resolved.strokeWidth,
+                        intensity: resolved.intensity,
+                        style: resolved.style,
+                        accent: accent,
+                        highlight: highlight,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
 
 class _AiGlowPainter extends CustomPainter {
   final double progress;
-  final double radius;
+  final BorderRadius corners;
   final double strokeWidth;
+  final double intensity;
+  final AiAnimationStyle style;
   final Color accent;
   final Color highlight;
 
   const _AiGlowPainter({
     required this.progress,
-    required this.radius,
+    required this.corners,
     required this.strokeWidth,
+    required this.intensity,
+    required this.style,
     required this.accent,
     required this.highlight,
   });
@@ -109,18 +152,30 @@ class _AiGlowPainter extends CustomPainter {
     final borderRect = rect.deflate(strokeWidth / 2);
     if (borderRect.isEmpty) return;
 
-    final rrect = RRect.fromRectAndRadius(borderRect, Radius.circular(radius));
+    final rrect = corners.toRRect(borderRect);
 
-    // Işığın kuyruklu bir "komet" gibi görünmesi için saydam aralıklı
-    // renk durakları: çoğu kenar sönük, küçük bir yay parlak.
+    switch (style) {
+      case AiAnimationStyle.edgeLight:
+        _paintEdgeLight(canvas, rect, rrect);
+      case AiAnimationStyle.shimmer:
+        _paintShimmer(canvas, rect, rrect);
+      case AiAnimationStyle.pulse:
+        _paintPulse(canvas, rrect);
+    }
+  }
+
+  /// Kenar boyunca dönen kuyruklu ışık.
+  void _paintEdgeLight(Canvas canvas, Rect rect, RRect rrect) {
+    // Işığın "komet" gibi görünmesi için saydam aralıklı renk durakları:
+    // çoğu kenar sönük, küçük bir yay parlak.
     final shader = SweepGradient(
       colors: [
         accent.withValues(alpha: 0),
-        accent.withValues(alpha: 0.05),
-        accent.withValues(alpha: 0.55),
-        highlight.withValues(alpha: 0.95),
-        accent.withValues(alpha: 0.55),
-        accent.withValues(alpha: 0.05),
+        accent.withValues(alpha: 0.05 * intensity),
+        accent.withValues(alpha: 0.55 * intensity),
+        highlight.withValues(alpha: 0.95 * intensity),
+        accent.withValues(alpha: 0.55 * intensity),
+        accent.withValues(alpha: 0.05 * intensity),
         accent.withValues(alpha: 0),
       ],
       stops: const [0.0, 0.55, 0.70, 0.82, 0.90, 0.97, 1.0],
@@ -147,11 +202,79 @@ class _AiGlowPainter extends CustomPainter {
     );
   }
 
+  /// Kartın üzerinden soldan sağa geçen parıltı bandı.
+  void _paintShimmer(Canvas canvas, Rect rect, RRect rrect) {
+    canvas.save();
+    canvas.clipRRect(rrect);
+    final bandWidth = rect.width * 0.45;
+    final left = -bandWidth + progress * (rect.width + bandWidth * 2);
+    final band = Rect.fromLTWH(left, 0, bandWidth, rect.height);
+    canvas.drawRect(
+      band,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            accent.withValues(alpha: 0),
+            highlight.withValues(alpha: 0.30 * intensity),
+            Colors.white.withValues(alpha: 0.42 * intensity),
+            highlight.withValues(alpha: 0.30 * intensity),
+            accent.withValues(alpha: 0),
+          ],
+          stops: const [0.0, 0.32, 0.5, 0.68, 1.0],
+        ).createShader(band),
+    );
+    canvas.restore();
+
+    // Bandın dışında da kartın sınırı okunabilsin diye ince kenar.
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = accent.withValues(alpha: 0.35 * intensity)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(1.0, strokeWidth * 0.6),
+    );
+  }
+
+  /// Kenarın nefes alır gibi parlayıp sönmesi.
+  void _paintPulse(Canvas canvas, RRect rrect) {
+    final wave = 0.5 - 0.5 * math.cos(progress * 2 * math.pi);
+    final alpha = ((0.18 + 0.62 * wave) * intensity).clamp(0.0, 1.0);
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = accent.withValues(alpha: alpha * 0.45)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth * 3.2
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = accent.withValues(alpha: alpha)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth,
+    );
+    // Zirvede beyazımsı bir çekirdek parıltı ekler.
+    if (wave > 0.72) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = highlight.withValues(alpha: (wave - 0.72) * 1.4 * intensity)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(0.8, strokeWidth * 0.45),
+      );
+    }
+  }
+
   @override
   bool shouldRepaint(_AiGlowPainter oldDelegate) =>
       oldDelegate.progress != progress ||
-      oldDelegate.radius != radius ||
+      oldDelegate.corners != corners ||
       oldDelegate.strokeWidth != strokeWidth ||
+      oldDelegate.intensity != intensity ||
+      oldDelegate.style != style ||
       oldDelegate.accent != accent ||
       oldDelegate.highlight != highlight;
 }

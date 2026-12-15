@@ -326,8 +326,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         : '#${shadow.colorValue!.toRadixString(16).toUpperCase().padLeft(8, '0')}';
     return 'Opaklık %${(shadow.opacity * 100).round()} • '
         'Bulanıklık ${shadow.blurRadius.round()} px • '
-        'Yayılma ${shadow.spreadRadius.round()} px • '
-        'Kayma ${shadow.offsetX.round()}, ${shadow.offsetY.round()} • $color';
+        'Yayılma ${shadow.spreadRadius.round()} px\n'
+        'Kayma ${shadow.offsetX.round()}, ${shadow.offsetY.round()} • $color\n'
+        'Yükseklik ${shadow.barHeight.round()} px • '
+        'Köşe ${shadow.borderRadius.round()} px • '
+        'Alttan ${shadow.bottomMargin.round()} px';
   }
 
   Future<void> _loadAppBackground() async {
@@ -2351,6 +2354,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               listenable: BottomBarShadowController.instance,
               builder: (context, _) {
                 final barSettings = BottomBarShadowController.instance.settings;
+                // Alt çubuğun köşe yarıçapı, içindeki düğme zeminlerine de
+                // uygulanır; düğme boyutunun yarısıyla sınırlanır. Varsayılan
+                // 28 px'te 48 px arama zemini tam yuvarlak olur, çubuk
+                // köşeliştikçe düğmeler de köşelişir. Köşeler ayrı
+                // ayarlandıysa en büyük köşe esas alınır.
+                double cornerFor(double size) =>
+                    barSettings.maxCornerRadius.clamp(0.0, size / 2).toDouble();
+
                 return Container(
                   margin: EdgeInsets.fromLTRB(
                     16,
@@ -2362,9 +2373,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                   child: BottomBarShadowBox(
                     borderRadius: barSettings.borderRadius,
                     child: ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                        barSettings.borderRadius,
-                      ),
+                      borderRadius: barSettings.effectiveBorderRadius,
                       child: BackdropFilter(
                         filter: ImageFilter.blur(sigmaX: 12.0, sigmaY: 12.0),
                         child: Container(
@@ -2379,7 +2388,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.start,
                                   children: [
-                                    Container(
+                                    AnimatedContainer(
+                                      duration: const Duration(
+                                        milliseconds: 220,
+                                      ),
+                                      curve: Curves.easeOut,
                                       margin: const EdgeInsets.only(left: 4),
                                       width: 48,
                                       height: 48,
@@ -2388,7 +2401,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                             .colorScheme
                                             .primary
                                             .withValues(alpha: 0.12),
-                                        shape: BoxShape.circle,
+                                        borderRadius: BorderRadius.circular(
+                                          cornerFor(48),
+                                        ),
                                       ),
                                       child: IconButton(
                                         icon: Icon(
@@ -2495,14 +2510,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                                   children: [
                                     InkWell(
                                       onTap: _showQuickAddMenu,
-                                      borderRadius: BorderRadius.circular(50),
-                                      child: Container(
+                                      borderRadius: BorderRadius.circular(
+                                        cornerFor(42),
+                                      ),
+                                      child: AnimatedContainer(
+                                        duration: const Duration(
+                                          milliseconds: 220,
+                                        ),
+                                        curve: Curves.easeOut,
                                         padding: const EdgeInsets.all(8),
                                         decoration: BoxDecoration(
                                           color: Theme.of(context)
                                               .colorScheme
                                               .primary,
-                                          shape: BoxShape.circle,
+                                          borderRadius: BorderRadius.circular(
+                                            cornerFor(42),
+                                          ),
                                           boxShadow: [
                                             BoxShadow(
                                               color: Theme.of(context)

@@ -20,6 +20,8 @@ import '../../../../services/note_storage.dart';
 import '../../../../services/app_background_service.dart';
 import '../../../../widgets/ai_activity_indicator.dart';
 import '../../../../widgets/ai_glow_border.dart';
+import '../../../../widgets/ai_animation_studio.dart';
+import '../../../../widgets/bottom_bar_shadow_studio.dart';
 import '../../../../widgets/ai_settings_dialog.dart';
 import '../../../../widgets/ai_item_analysis_dialog.dart';
 import '../../../../widgets/ai_indexed_badge.dart';
@@ -44,8 +46,9 @@ import '../../../../services/alarm_service.dart';
 import '../../../../services/media_import_service.dart';
 import '../../../../services/media_thumbnail_service.dart';
 import '../../../../services/note_share_service.dart';
-import '../widgets/custom_photo_size_dialog.dart';
+import '../../../../services/photo_shadow_controller.dart';
 import '../widgets/note_appearance_dialogs.dart';
+import '../widgets/photo_size_sheet.dart';
 import '../widgets/note_font_picker.dart';
 import '../widgets/text_block_style_dialog.dart';
 
@@ -85,8 +88,6 @@ extension _SelectableMediaTypeX on _SelectableMediaType {
       this == _SelectableMediaType.document ||
       this == _SelectableMediaType.video;
 }
-
-enum _PhotoSizeChoice { compact, medium, custom }
 
 enum _NoteSearchKind {
   title,
@@ -191,6 +192,13 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   int? _bottomToolbarColorValue;
   int _photoWidth = 210;
   int _photoHeight = 210;
+
+  /// Nota özel fotoğraf ölçüsü; `null` ise genel tercih geçerlidir.
+  int? _notePhotoWidth;
+  int? _notePhotoHeight;
+
+  /// Video bölümünün düzeni: `list` (dikey) veya `strip` (yatay şerit).
+  String _videoLayout = 'list';
   String? _aiVisualSummary;
   String? _aiAudioTranscript;
   List<String> _aiKeywords = [];
@@ -218,6 +226,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   late List<({String id, String name})> _originalDocRefs;
   late List<({String id, String name})> _originalVideoRefs;
   late List<LocationItem> _originalLocations;
+  int? _originalPhotoWidth;
+  int? _originalPhotoHeight;
+  String _originalVideoLayout = 'list';
   String? _originalCoverThumbnailPath;
   String? _originalBackgroundImagePath;
   late bool _originalHideAppBackground;
@@ -879,7 +890,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     if (_noteBackgroundOpacity != _originalNoteBackgroundOpacity ||
         _noteBackgroundFit != _originalNoteBackgroundFit ||
         _noteBackgroundAlignment != _originalNoteBackgroundAlignment ||
-        jsonEncode(_backgroundDisplaySettingsToMap(_noteBackgroundDisplaySettings)) !=
+        jsonEncode(
+              _backgroundDisplaySettingsToMap(_noteBackgroundDisplaySettings),
+            ) !=
             jsonEncode(_originalNoteBackgroundDisplaySettings) ||
         _hasCustomNoteBackgroundAppearance !=
             _originalHasCustomNoteBackgroundAppearance) {
@@ -890,6 +903,11 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
         _bottomToolbarColorValue != _originalBottomToolbarColorValue) {
       return true;
     }
+    if (_notePhotoWidth != _originalPhotoWidth ||
+        _notePhotoHeight != _originalPhotoHeight) {
+      return true;
+    }
+    if (_videoLayout != _originalVideoLayout) return true;
     if (!_locationsEqual(_locations, _originalLocations)) return true;
     if (_reminderDateTime != _originalReminder) return true;
     if (_isPinned != _originalPinned) return true;
@@ -2136,6 +2154,15 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   @override
   void initState() {
     super.initState();
+    // Nota özel ölçü/düzen, genel tercihten önce yüklenir; asenkron tercih
+    // okuması bu değerleri ezmesin diye `_loadPhotoSizePreference` korumalı.
+    _notePhotoWidth = widget.note?.photoWidth;
+    _notePhotoHeight = widget.note?.photoHeight;
+    _videoLayout = widget.note?.videoLayout ?? 'list';
+    if (_notePhotoWidth != null && _notePhotoHeight != null) {
+      _photoWidth = _notePhotoWidth!;
+      _photoHeight = _notePhotoHeight!;
+    }
     _loadBackButtonPreference();
     _loadPhotoSizePreference();
     _persistedNote = widget.note;
@@ -2165,12 +2192,14 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final savedBackgroundSettings =
         widget.note?.backgroundImageDisplaySettings ?? const {};
     _noteBackgroundDisplaySettings = BackgroundDisplaySettings(
-      opacity: (savedBackgroundSettings['opacity'] as num?)?.toDouble() ??
+      opacity:
+          (savedBackgroundSettings['opacity'] as num?)?.toDouble() ??
           _noteBackgroundOpacity,
       fit: savedBackgroundSettings['fit'] as String? ?? _noteBackgroundFit,
       alignmentX:
           (savedBackgroundSettings['alignmentX'] as num?)?.toDouble() ?? 0,
-      alignmentY: (savedBackgroundSettings['alignmentY'] as num?)?.toDouble() ??
+      alignmentY:
+          (savedBackgroundSettings['alignmentY'] as num?)?.toDouble() ??
           switch (_noteBackgroundAlignment) {
             'top' => -1,
             'bottom' => 1,
@@ -2258,13 +2287,17 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     _originalNoteBackgroundOpacity = _noteBackgroundOpacity;
     _originalNoteBackgroundFit = _noteBackgroundFit;
     _originalNoteBackgroundAlignment = _noteBackgroundAlignment;
-    _originalNoteBackgroundDisplaySettings =
-        _backgroundDisplaySettingsToMap(_noteBackgroundDisplaySettings);
+    _originalNoteBackgroundDisplaySettings = _backgroundDisplaySettingsToMap(
+      _noteBackgroundDisplaySettings,
+    );
     _originalHasCustomNoteBackgroundAppearance =
         _hasCustomNoteBackgroundAppearance;
     _originalBottomToolbarOpacity = _bottomToolbarOpacity;
     _originalBottomToolbarShadow = _bottomToolbarShadow;
     _originalBottomToolbarColorValue = _bottomToolbarColorValue;
+    _originalPhotoWidth = _notePhotoWidth;
+    _originalPhotoHeight = _notePhotoHeight;
+    _originalVideoLayout = _videoLayout;
     _originalReminder = _reminderDateTime;
     _originalPinned = _isPinned;
   }
@@ -2279,6 +2312,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   Future<void> _loadPhotoSizePreference() async {
+    // Nota özel ölçü varsa genel tercih onu ezmemeli.
+    if (_notePhotoWidth != null && _notePhotoHeight != null) return;
     final preferences = await SharedPreferences.getInstance();
     final storedSize = preferences.getString('note_editor_photo_size');
     if (storedSize == null) return;
@@ -2289,10 +2324,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
     final height = int.tryParse(parts[1]);
     if (width == null ||
         height == null ||
-        width < 72 ||
-        width > 512 ||
-        height < 72 ||
-        height > 512) {
+        width < kPhotoSizeMin ||
+        width > kPhotoSizeMax ||
+        height < kPhotoSizeMin ||
+        height > kPhotoSizeMax) {
       return;
     }
 
@@ -2304,98 +2339,96 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
   }
 
   Future<void> _choosePhotoSize() async {
-    final choice = await showDialog<_PhotoSizeChoice>(
-      context: context,
-      builder: (dialogContext) => MatTransparentSimpleDialog(
-        title: const Text('Fotoğraf boyutu'),
-        children: [
-          _photoSizeOption(
-            dialogContext,
-            _PhotoSizeChoice.compact,
-            '72 × 72 px',
-            selected: _photoWidth == 72 && _photoHeight == 72,
-          ),
-          _photoSizeOption(
-            dialogContext,
-            _PhotoSizeChoice.medium,
-            '128 × 128 px',
-            selected: _photoWidth == 128 && _photoHeight == 128,
-          ),
-          _photoSizeOption(
-            dialogContext,
-            _PhotoSizeChoice.custom,
-            'Özel ölçüler',
-            selected:
-                !((_photoWidth == 72 && _photoHeight == 72) ||
-                    (_photoWidth == 128 && _photoHeight == 128)),
-            subtitle: 'Şu an: $_photoWidth × $_photoHeight px',
-          ),
-        ],
-      ),
+    final result = await showPhotoSizeSheet(
+      context,
+      initialWidth: _photoWidth,
+      initialHeight: _photoHeight,
+      // Not açıkken varsayılan kapsam "bu not"; tüm notları değiştirmek
+      // bilinçli bir seçim olsun.
+      initialScope: PhotoSizeScope.note,
+      // Önizleme, nottaki gerçek bir fotoğrafla ölçünün nasıl göründüğünü
+      // göstersin; notta henüz fotoğraf yoksa temsili çizim kullanılır.
+      sampleImagePath: _imagesFilePaths.isNotEmpty
+          ? _imagesFilePaths.first
+          : null,
     );
-    if (choice == null || !mounted) return;
+    if (result == null || !mounted) return;
+    await _applyPhotoSize(result);
+  }
 
-    switch (choice) {
-      case _PhotoSizeChoice.compact:
-        await _savePhotoSize(72, 72);
-      case _PhotoSizeChoice.medium:
-        await _savePhotoSize(128, 128);
-      case _PhotoSizeChoice.custom:
-        await _showCustomPhotoSizeDialog();
+  Future<void> _applyPhotoSize(PhotoSizeResult result) async {
+    final noteScoped = result.scope == PhotoSizeScope.note;
+    setState(() {
+      _notePhotoWidth = noteScoped ? result.width : null;
+      _notePhotoHeight = noteScoped ? result.height : null;
+      _photoWidth = result.width;
+      _photoHeight = result.height;
+    });
+
+    if (!noteScoped) {
+      // Genel varsayılan güncellenir; bu not da yeni varsayılanı izlesin diye
+      // nota özel ölçü temizlenir.
+      await _saveGlobalPhotoSize(result.width, result.height);
     }
-  }
 
-  Widget _photoSizeOption(
-    BuildContext dialogContext,
-    _PhotoSizeChoice choice,
-    String title, {
-    required bool selected,
-    String? subtitle,
-  }) {
-    return SimpleDialogOption(
-      onPressed: () => Navigator.pop(dialogContext, choice),
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(title),
-        subtitle: subtitle == null ? null : Text(subtitle),
-        trailing: selected
-            ? Icon(
-                Icons.check_rounded,
-                color: Theme.of(context).colorScheme.primary,
-              )
-            : null,
-      ),
+    await _persistPhotoSizeToNote();
+    if (!mounted) return;
+    _showToolSnack(
+      noteScoped
+          ? 'Fotoğraf boyutu bu not için kaydedildi.'
+          : 'Fotoğraf boyutu tüm notlar için kaydedildi.',
     );
   }
 
-  Future<void> _showCustomPhotoSizeDialog() async {
-    final size = await showDialog<({int width, int height})>(
-      context: context,
-      builder: (_) => CustomPhotoSizeDialog(
-        initialWidth: _photoWidth,
-        initialHeight: _photoHeight,
-      ),
-    );
-    if (size != null) {
-      await _savePhotoSize(size.width, size.height);
-    }
-  }
-
-  Future<void> _savePhotoSize(int width, int height) async {
+  Future<void> _saveGlobalPhotoSize(int width, int height) async {
     final preferences = await SharedPreferences.getInstance();
     final saved = await preferences.setString(
       'note_editor_photo_size',
       '${width}x$height',
     );
-    if (!saved) {
-      if (mounted) _showError('Fotoğraf boyutu kaydedilemedi.');
+    if (!saved && mounted) {
+      _showError('Fotoğraf boyutu kaydedilemedi.');
+    }
+  }
+
+  /// Nota özel ölçüyü doğrudan nota yazar; tam kayıt akışını (değişiklik
+  /// günlüğü, başlık vb.) tetiklemeden yalnızca bu iki alanı günceller.
+  Future<void> _persistPhotoSizeToNote() async {
+    final existing = _persistedNote ?? widget.note;
+    if (existing == null) return;
+    try {
+      final updated = await NoteStorage.updateNoteById(existing.id, (note) {
+        note.photoWidth = _notePhotoWidth;
+        note.photoHeight = _notePhotoHeight;
+      });
+      if (!updated) return;
+      _persistedNote?.photoWidth = _notePhotoWidth;
+      _persistedNote?.photoHeight = _notePhotoHeight;
+      _originalPhotoWidth = _notePhotoWidth;
+      _originalPhotoHeight = _notePhotoHeight;
+    } catch (error) {
+      if (mounted) _showError('Fotoğraf boyutu nota yazılamadı: $error');
+    }
+  }
+
+  /// Video düzenini (`list` / `strip`) nota yazar; seçim notla birlikte kalır.
+  Future<void> _setVideoLayout(String layout) async {
+    if (layout == _videoLayout || (layout != 'list' && layout != 'strip')) {
       return;
     }
-    if (!mounted) return;
-    setState(() {
-      _photoWidth = width;
-      _photoHeight = height;
-    });
+    setState(() => _videoLayout = layout);
+    final existing = _persistedNote ?? widget.note;
+    if (existing == null) return;
+    try {
+      final updated = await NoteStorage.updateNoteById(existing.id, (note) {
+        note.videoLayout = layout;
+      });
+      if (!updated) return;
+      _persistedNote?.videoLayout = layout;
+      _originalVideoLayout = layout;
+    } catch (error) {
+      if (mounted) _showError('Video düzeni kaydedilemedi: $error');
+    }
   }
 
   Future<void> _toggleBackButtonPreference() async {
@@ -3801,6 +3834,17 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                           },
                         ),
                         ListTile(
+                          leading: const Icon(Icons.animation_rounded),
+                          title: const Text('AI animasyonu'),
+                          subtitle: const Text(
+                            'Çalışırken görünen ışığın stili, hızı ve rengi',
+                          ),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            showAiAnimationStudio(context);
+                          },
+                        ),
+                        ListTile(
                           leading: const Icon(Icons.settings_suggest_rounded),
                           title: const Text('AI Ayarları'),
                           subtitle: const Text(
@@ -4099,10 +4143,10 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
               ListTile(
                 leading: const Icon(Icons.tune_rounded),
                 title: const Text('Arka plan görünümü'),
-                  subtitle: const Text(
-                    'Opaklık, kadraj, yakınlaştırma ve efektler',
-                  ),
-                  onTap: () {
+                subtitle: const Text(
+                  'Opaklık, kadraj, yakınlaştırma ve efektler',
+                ),
+                onTap: () {
                   Navigator.pop(ctx);
                   _showNoteBackgroundAppearance();
                 },
@@ -5671,6 +5715,9 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
       bottomBarOpacity: _bottomToolbarOpacity,
       bottomBarShadow: _bottomToolbarShadow,
       bottomBarColorValue: _bottomToolbarColorValue,
+      photoWidth: _notePhotoWidth,
+      photoHeight: _notePhotoHeight,
+      videoLayout: _videoLayout,
       audios: _audios,
       documents: _documents,
       videos: _videos,
@@ -6227,381 +6274,444 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
 
                               // ── Fotoğraf Şeridi ──
                               if (_imageCount > 0) ...[
-                                SizedBox(
-                                  key: _photosSectionKey,
-                                  height: _photoHeight.toDouble(),
-                                  child: ListView.separated(
-                                    scrollDirection: Axis.horizontal,
-                                    itemCount:
-                                        _imageCount +
-                                        (_isSelectingMedia ? 0 : 1),
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(width: 12),
-                                    itemBuilder: (context, index) {
-                                      if (!_isSelectingMedia &&
-                                          index == _imageCount) {
-                                        return InkWell(
-                                          onTap: _showImagePickerOptions,
-                                          borderRadius: BorderRadius.circular(
-                                            16,
-                                          ),
-                                          child: Container(
-                                            width: _photoWidth.toDouble(),
-                                            decoration: BoxDecoration(
-                                              color: Colors.black.withValues(
-                                                alpha: 0.05,
-                                              ),
+                                // Gölgenin üstten/alttan kırpılmaması için
+                                // şeride, gölge ayarına göre nefes payı
+                                // bırakılır; ayar değişince canlı güncellenir.
+                                ListenableBuilder(
+                                  listenable: PhotoShadowController.instance,
+                                  builder: (context, _) {
+                                    final shadow =
+                                        PhotoShadowController.instance.settings;
+                                    final vertical = shadow.enabled
+                                        ? (shadow.blurRadius * 0.55 +
+                                                  shadow.offsetY.abs() +
+                                                  2)
+                                              .clamp(8.0, 40.0)
+                                              .toDouble()
+                                        : 8.0;
+                                    return SizedBox(
+                                      key: _photosSectionKey,
+                                      height: _photoHeight + vertical * 2,
+                                      child: ListView.separated(
+                                        scrollDirection: Axis.horizontal,
+                                        padding: EdgeInsets.symmetric(
+                                          vertical: vertical,
+                                        ),
+                                        itemCount:
+                                            _imageCount +
+                                            (_isSelectingMedia ? 0 : 1),
+                                        separatorBuilder: (_, _) =>
+                                            const SizedBox(width: 12),
+                                        itemBuilder: (context, index) {
+                                          if (!_isSelectingMedia &&
+                                              index == _imageCount) {
+                                            return InkWell(
+                                              onTap: _showImagePickerOptions,
                                               borderRadius:
                                                   BorderRadius.circular(16),
-                                              border: Border.all(
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .outlineVariant,
-                                                width: 1.5,
-                                              ),
-                                            ),
-                                            child: Column(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              children: [
-                                                Icon(
-                                                  Icons.add_a_photo_outlined,
-                                                  size:
-                                                      _photoWidth < 104 ||
-                                                          _photoHeight < 104
-                                                      ? 24
-                                                      : 36,
-                                                  color: hintColor,
+                                              child: Container(
+                                                width: _photoWidth.toDouble(),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.black
+                                                      .withValues(alpha: 0.05),
+                                                  borderRadius:
+                                                      BorderRadius.circular(16),
+                                                  border: Border.all(
+                                                    color: Theme.of(context)
+                                                        .colorScheme
+                                                        .outlineVariant,
+                                                    width: 1.5,
+                                                  ),
                                                 ),
-                                                if (_photoWidth >= 104 &&
-                                                    _photoHeight >= 104) ...[
-                                                  const SizedBox(height: 8),
-                                                  Text(
-                                                    'Fotoğraf Ekle',
-                                                    style: TextStyle(
-                                                      fontSize: 12,
+                                                child: Column(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.center,
+                                                  children: [
+                                                    Icon(
+                                                      Icons
+                                                          .add_a_photo_outlined,
+                                                      size:
+                                                          _photoWidth < 104 ||
+                                                              _photoHeight < 104
+                                                          ? 24
+                                                          : 36,
                                                       color: hintColor,
+                                                    ),
+                                                    if (_photoWidth >= 104 &&
+                                                        _photoHeight >=
+                                                            104) ...[
+                                                      const SizedBox(height: 8),
+                                                      Text(
+                                                        'Fotoğraf Ekle',
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          color: hintColor,
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ],
+                                                ),
+                                              ),
+                                            );
+                                          }
+                                          final imagePath =
+                                              _imagesFilePaths[index];
+                                          final imageName =
+                                              _imageDisplayNames[imagePath] ??
+                                              'Fotoğraf ${index + 1}';
+                                          final isSelected = _isMediaSelected(
+                                            _SelectableMediaType.image,
+                                            imagePath,
+                                          );
+                                          final photoOverlayScale =
+                                              (_photoHeight / 210)
+                                                  .clamp(0.65, 1.5)
+                                                  .toDouble();
+                                          return Stack(
+                                            children: [
+                                              GestureDetector(
+                                                onLongPress: () =>
+                                                    _beginMediaSelection(
+                                                      _SelectableMediaType
+                                                          .image,
+                                                      imagePath,
+                                                    ),
+                                                onTap: _isSelectingMedia
+                                                    ? () =>
+                                                          _toggleMediaSelection(
+                                                            _SelectableMediaType
+                                                                .image,
+                                                            imagePath,
+                                                          )
+                                                    : () =>
+                                                          _openFullScreenImage(
+                                                            index,
+                                                          ),
+                                                child: PhotoShadowFrame(
+                                                  childBuilder: (photoRadius) => AiGlowBorder(
+                                                    busy: _isItemAiBusy(
+                                                      'image',
+                                                      imagePath,
+                                                    ),
+                                                    corners: photoRadius,
+                                                    child: SizedBox(
+                                                      width: _photoWidth
+                                                          .toDouble(),
+                                                      height: _photoHeight
+                                                          .toDouble(),
+                                                      child: ClipRRect(
+                                                        borderRadius:
+                                                            photoRadius,
+                                                        child: Stack(
+                                                          fit: StackFit.expand,
+                                                          children: [
+                                                            NoteFileImage(
+                                                              path: imagePath,
+                                                              fit: BoxFit.cover,
+                                                            ),
+                                                            if (isSelected)
+                                                              ColoredBox(
+                                                                color:
+                                                                    Theme.of(
+                                                                          context,
+                                                                        )
+                                                                        .colorScheme
+                                                                        .primary
+                                                                        .withValues(
+                                                                          alpha:
+                                                                              0.24,
+                                                                        ),
+                                                              ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              Positioned(
+                                                bottom: 8,
+                                                left: 8,
+                                                child: Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 4,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.black
+                                                        .withValues(
+                                                          alpha: 0.65,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          12,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    '$imageName · ${index + 1}/$_imageCount',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 11,
                                                       fontWeight:
                                                           FontWeight.bold,
                                                     ),
                                                   ),
-                                                ],
-                                              ],
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                      final imagePath = _imagesFilePaths[index];
-                                      final imageName =
-                                          _imageDisplayNames[imagePath] ??
-                                          'Fotoğraf ${index + 1}';
-                                      final isSelected = _isMediaSelected(
-                                        _SelectableMediaType.image,
-                                        imagePath,
-                                      );
-                                      final photoOverlayScale =
-                                          (_photoHeight / 210)
-                                              .clamp(0.65, 1.5)
-                                              .toDouble();
-                                      return Stack(
-                                        children: [
-                                          GestureDetector(
-                                            onLongPress: () =>
-                                                _beginMediaSelection(
-                                                  _SelectableMediaType.image,
-                                                  imagePath,
-                                                ),
-                                            onTap: _isSelectingMedia
-                                                ? () => _toggleMediaSelection(
-                                                    _SelectableMediaType.image,
-                                                    imagePath,
-                                                  )
-                                                : () => _openFullScreenImage(
-                                                    index,
-                                                  ),
-                                            child: AiGlowBorder(
-                                              busy: _isItemAiBusy(
-                                                'image',
-                                                imagePath,
-                                              ),
-                                              borderRadius: 16,
-                                              child: SizedBox(
-                                                width: _photoWidth.toDouble(),
-                                                height: _photoHeight.toDouble(),
-                                                child: ClipRRect(
-                                                  borderRadius:
-                                                      BorderRadius.circular(16),
-                                                  child: Stack(
-                                                    fit: StackFit.expand,
-                                                    children: [
-                                                      NoteFileImage(
-                                                        path: imagePath,
-                                                        fit: BoxFit.cover,
-                                                      ),
-                                                      if (isSelected)
-                                                        ColoredBox(
-                                                          color:
-                                                              Theme.of(context)
-                                                                  .colorScheme
-                                                                  .primary
-                                                                  .withValues(
-                                                                    alpha: 0.24,
-                                                                  ),
-                                                        ),
-                                                    ],
-                                                  ),
                                                 ),
                                               ),
-                                            ),
-                                          ),
-                                          Positioned(
-                                            bottom: 8,
-                                            left: 8,
-                                            child: Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 8,
-                                                    vertical: 4,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black.withValues(
-                                                  alpha: 0.65,
-                                                ),
-                                                borderRadius:
-                                                    BorderRadius.circular(12),
-                                              ),
-                                              child: Text(
-                                                '$imageName · ${index + 1}/$_imageCount',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                          if (_hasAiAnalysisFor(
-                                                'image',
-                                                imagePath,
-                                              ) ||
-                                              _isItemAiBusy('image', imagePath))
-                                            Positioned(
-                                              top: 8,
-                                              left: 8,
-                                              child: Transform.scale(
-                                                scale: photoOverlayScale,
-                                                alignment: Alignment.topLeft,
-                                                child: AiIndexedBadge(
-                                                  busy: _isItemAiBusy(
+                                              if (_hasAiAnalysisFor(
                                                     'image',
                                                     imagePath,
+                                                  ) ||
+                                                  _isItemAiBusy(
+                                                    'image',
+                                                    imagePath,
+                                                  ))
+                                                Positioned(
+                                                  top: 8,
+                                                  left: 8,
+                                                  child: Transform.scale(
+                                                    scale: photoOverlayScale,
+                                                    alignment:
+                                                        Alignment.topLeft,
+                                                    child: AiIndexedBadge(
+                                                      busy: _isItemAiBusy(
+                                                        'image',
+                                                        imagePath,
+                                                      ),
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            ),
-                                          if (_isSelectingMedia)
-                                            Positioned(
-                                              top: 8,
-                                              right: 8,
-                                              child:
-                                                  _buildMediaSelectionIndicator(
-                                                    isSelected,
-                                                  ),
-                                            )
-                                          else
-                                            Positioned(
-                                              top: 8,
-                                              right: 8,
-                                              child: Theme(
-                                                data: baseTheme,
-                                                child: GlassPopupMenuButton<String>(
-                                                  tooltip: 'Fotoğraf işlemleri',
-                                                  shape: RoundedRectangleBorder(
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          16,
+                                              if (_isSelectingMedia)
+                                                Positioned(
+                                                  top: 8,
+                                                  right: 8,
+                                                  child:
+                                                      _buildMediaSelectionIndicator(
+                                                        isSelected,
+                                                      ),
+                                                )
+                                              else
+                                                Positioned(
+                                                  top: 8,
+                                                  right: 8,
+                                                  child: Theme(
+                                                    data: baseTheme,
+                                                    child: GlassPopupMenuButton<String>(
+                                                      tooltip:
+                                                          'Fotoğraf işlemleri',
+                                                      shape: RoundedRectangleBorder(
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              16,
+                                                            ),
+                                                      ),
+                                                      clipBehavior:
+                                                          Clip.antiAlias,
+                                                      onSelected: (value) async {
+                                                        switch (value) {
+                                                          case 'rename':
+                                                            await _renameImage(
+                                                              imagePath,
+                                                            );
+                                                          case 'ai':
+                                                            _runOrShowItemAnalysis(
+                                                              itemType: 'image',
+                                                              itemId: imagePath,
+                                                              itemName:
+                                                                  imageName,
+                                                            );
+                                                          case 'ai_reanalyze':
+                                                            _runOrShowItemAnalysis(
+                                                              itemType: 'image',
+                                                              itemId: imagePath,
+                                                              itemName:
+                                                                  imageName,
+                                                              forceReanalysis:
+                                                                  true,
+                                                            );
+                                                          case 'share':
+                                                            _shareFiles(
+                                                              [imagePath],
+                                                              text:
+                                                                  _aiShareTextForItem(
+                                                                    'image',
+                                                                    imagePath,
+                                                                    imageName,
+                                                                  ),
+                                                              subject:
+                                                                  imageName,
+                                                              names: {
+                                                                imagePath:
+                                                                    imageName,
+                                                              },
+                                                            );
+                                                          case 'transfer':
+                                                            _transferImage(
+                                                              index,
+                                                            );
+                                                          case 'delete':
+                                                            setState(
+                                                              () =>
+                                                                  _removeImage(
+                                                                    index,
+                                                                  ),
+                                                            );
+                                                        }
+                                                      },
+                                                      itemBuilder: (ctx) => [
+                                                        const PopupMenuItem(
+                                                          value: 'rename',
+                                                          child: ListTile(
+                                                            leading: Icon(
+                                                              Icons
+                                                                  .edit_outlined,
+                                                            ),
+                                                            title: Text(
+                                                              'Yeniden Adlandır',
+                                                            ),
+                                                            contentPadding:
+                                                                EdgeInsets.zero,
+                                                          ),
                                                         ),
-                                                  ),
-                                                  clipBehavior: Clip.antiAlias,
-                                                  onSelected: (value) async {
-                                                    switch (value) {
-                                                      case 'rename':
-                                                        await _renameImage(
+                                                        PopupMenuItem(
+                                                          value: 'ai',
+                                                          child: ListTile(
+                                                            leading: Icon(
+                                                              _hasAiAnalysisFor(
+                                                                    'image',
+                                                                    imagePath,
+                                                                  )
+                                                                  ? Icons
+                                                                        .auto_awesome
+                                                                  : Icons
+                                                                        .auto_awesome_outlined,
+                                                            ),
+                                                            title: Text(
+                                                              _hasAiAnalysisFor(
+                                                                    'image',
+                                                                    imagePath,
+                                                                  )
+                                                                  ? 'AI sonucunu göster'
+                                                                  : 'AI ile incele',
+                                                            ),
+                                                            contentPadding:
+                                                                EdgeInsets.zero,
+                                                          ),
+                                                        ),
+                                                        if (_hasAiAnalysisFor(
+                                                          'image',
                                                           imagePath,
-                                                        );
-                                                      case 'ai':
-                                                        _runOrShowItemAnalysis(
-                                                          itemType: 'image',
-                                                          itemId: imagePath,
-                                                          itemName: imageName,
-                                                        );
-                                                      case 'ai_reanalyze':
-                                                        _runOrShowItemAnalysis(
-                                                          itemType: 'image',
-                                                          itemId: imagePath,
-                                                          itemName: imageName,
-                                                          forceReanalysis: true,
-                                                        );
-                                                      case 'share':
-                                                        _shareFiles(
-                                                          [imagePath],
-                                                          text:
-                                                              _aiShareTextForItem(
-                                                                'image',
-                                                                imagePath,
-                                                                imageName,
+                                                        ))
+                                                          PopupMenuItem(
+                                                            value:
+                                                                'ai_reanalyze',
+                                                            child: ListTile(
+                                                              leading: const Icon(
+                                                                Icons
+                                                                    .refresh_rounded,
                                                               ),
-                                                          subject: imageName,
-                                                          names: {
-                                                            imagePath:
-                                                                imageName,
-                                                          },
-                                                        );
-                                                      case 'transfer':
-                                                        _transferImage(index);
-                                                      case 'delete':
-                                                        setState(
-                                                          () => _removeImage(
-                                                            index,
+                                                              title: const Text(
+                                                                'AI ile yeniden incele',
+                                                              ),
+                                                              contentPadding:
+                                                                  EdgeInsets
+                                                                      .zero,
+                                                            ),
                                                           ),
-                                                        );
-                                                    }
-                                                  },
-                                                  itemBuilder: (ctx) => [
-                                                    const PopupMenuItem(
-                                                      value: 'rename',
-                                                      child: ListTile(
-                                                        leading: Icon(
-                                                          Icons.edit_outlined,
-                                                        ),
-                                                        title: Text(
-                                                          'Yeniden Adlandır',
-                                                        ),
-                                                        contentPadding:
-                                                            EdgeInsets.zero,
-                                                      ),
-                                                    ),
-                                                    PopupMenuItem(
-                                                      value: 'ai',
-                                                      child: ListTile(
-                                                        leading: Icon(
-                                                          _hasAiAnalysisFor(
-                                                                'image',
-                                                                imagePath,
-                                                              )
-                                                              ? Icons
-                                                                    .auto_awesome
-                                                              : Icons
-                                                                    .auto_awesome_outlined,
-                                                        ),
-                                                        title: Text(
-                                                          _hasAiAnalysisFor(
-                                                                'image',
-                                                                imagePath,
-                                                              )
-                                                              ? 'AI sonucunu göster'
-                                                              : 'AI ile incele',
-                                                        ),
-                                                        contentPadding:
-                                                            EdgeInsets.zero,
-                                                      ),
-                                                    ),
-                                                    if (_hasAiAnalysisFor(
-                                                      'image',
-                                                      imagePath,
-                                                    ))
-                                                      PopupMenuItem(
-                                                        value: 'ai_reanalyze',
-                                                        child: ListTile(
-                                                          leading: const Icon(
-                                                            Icons
-                                                                .refresh_rounded,
+                                                        const PopupMenuItem(
+                                                          value: 'share',
+                                                          child: ListTile(
+                                                            leading: Icon(
+                                                              Icons
+                                                                  .share_outlined,
+                                                            ),
+                                                            title: Text(
+                                                              'Paylaş',
+                                                            ),
+                                                            contentPadding:
+                                                                EdgeInsets.zero,
                                                           ),
-                                                          title: const Text(
-                                                            'AI ile yeniden incele',
+                                                        ),
+                                                        const PopupMenuItem(
+                                                          value: 'transfer',
+                                                          child: ListTile(
+                                                            leading: Icon(
+                                                              Icons
+                                                                  .drive_file_move_outlined,
+                                                            ),
+                                                            title: Text(
+                                                              'Başka Nota Aktar',
+                                                            ),
+                                                            contentPadding:
+                                                                EdgeInsets.zero,
                                                           ),
-                                                          contentPadding:
-                                                              EdgeInsets.zero,
                                                         ),
-                                                      ),
-                                                    const PopupMenuItem(
-                                                      value: 'share',
-                                                      child: ListTile(
-                                                        leading: Icon(
-                                                          Icons.share_outlined,
+                                                        PopupMenuItem(
+                                                          value: 'delete',
+                                                          child: ListTile(
+                                                            leading: Icon(
+                                                              Icons
+                                                                  .delete_outline_rounded,
+                                                              color: Theme.of(ctx)
+                                                                  .colorScheme
+                                                                  .error,
+                                                            ),
+                                                            title: Text(
+                                                              'Sil',
+                                                              style: TextStyle(
+                                                                color: Theme.of(ctx)
+                                                                    .colorScheme
+                                                                    .error,
+                                                              ),
+                                                            ),
+                                                            contentPadding:
+                                                                EdgeInsets.zero,
+                                                          ),
                                                         ),
-                                                        title: Text('Paylaş'),
-                                                        contentPadding:
-                                                            EdgeInsets.zero,
-                                                      ),
-                                                    ),
-                                                    const PopupMenuItem(
-                                                      value: 'transfer',
-                                                      child: ListTile(
-                                                        leading: Icon(
+                                                      ],
+                                                      child: Container(
+                                                        width:
+                                                            30 *
+                                                            photoOverlayScale,
+                                                        height:
+                                                            30 *
+                                                            photoOverlayScale,
+                                                        decoration:
+                                                            BoxDecoration(
+                                                              color: Colors
+                                                                  .black
+                                                                  .withValues(
+                                                                    alpha: 0.6,
+                                                                  ),
+                                                              shape: BoxShape
+                                                                  .circle,
+                                                            ),
+                                                        alignment:
+                                                            Alignment.center,
+                                                        child: Icon(
                                                           Icons
-                                                              .drive_file_move_outlined,
+                                                              .more_vert_rounded,
+                                                          color: Colors.white,
+                                                          size:
+                                                              18 *
+                                                              photoOverlayScale,
                                                         ),
-                                                        title: Text(
-                                                          'Başka Nota Aktar',
-                                                        ),
-                                                        contentPadding:
-                                                            EdgeInsets.zero,
                                                       ),
-                                                    ),
-                                                    PopupMenuItem(
-                                                      value: 'delete',
-                                                      child: ListTile(
-                                                        leading: Icon(
-                                                          Icons
-                                                              .delete_outline_rounded,
-                                                          color: Theme.of(ctx)
-                                                              .colorScheme
-                                                              .error,
-                                                        ),
-                                                        title: Text(
-                                                          'Sil',
-                                                          style: TextStyle(
-                                                            color: Theme.of(ctx)
-                                                                .colorScheme
-                                                                .error,
-                                                          ),
-                                                        ),
-                                                        contentPadding:
-                                                            EdgeInsets.zero,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                  child: Container(
-                                                    width:
-                                                        30 * photoOverlayScale,
-                                                    height:
-                                                        30 * photoOverlayScale,
-                                                    decoration: BoxDecoration(
-                                                      color: Colors.black
-                                                          .withValues(
-                                                            alpha: 0.6,
-                                                          ),
-                                                      shape: BoxShape.circle,
-                                                    ),
-                                                    alignment: Alignment.center,
-                                                    child: Icon(
-                                                      Icons.more_vert_rounded,
-                                                      color: Colors.white,
-                                                      size:
-                                                          18 *
-                                                          photoOverlayScale,
                                                     ),
                                                   ),
                                                 ),
-                                              ),
-                                            ),
-                                        ],
-                                      );
-                                    },
-                                  ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                    );
+                                  },
                                 ),
                                 const SizedBox(height: 16),
                               ],
@@ -6822,6 +6932,8 @@ class _NoteEditScreenState extends State<NoteEditScreen> {
                                   key: _videosSectionKey,
                                   videos: _videos,
                                   accentColor: textColor,
+                                  layout: _videoLayout,
+                                  onLayoutChanged: _setVideoLayout,
                                   selectionMode: _isSelectingMedia,
                                   selectedIds: _selectedIdsFor(
                                     _SelectableMediaType.video,

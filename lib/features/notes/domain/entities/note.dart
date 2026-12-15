@@ -355,8 +355,7 @@ String combineNoteTextBlocks(Iterable<NoteTextBlock> blocks) => blocks
     .join('\n\n');
 
 // ─── Note ─────────────────────────────────────────────────────────────────────
-String aiItemAnalysisKey(String itemType, String itemId) =>
-    '$itemType:$itemId';
+String aiItemAnalysisKey(String itemType, String itemId) => '$itemType:$itemId';
 
 class AiItemReference {
   const AiItemReference({
@@ -375,12 +374,11 @@ class AiItemReference {
     'itemName': itemName,
   };
 
-  factory AiItemReference.fromMap(Map<String, dynamic> map) =>
-      AiItemReference(
-        itemType: map['itemType'] as String? ?? 'file',
-        itemId: map['itemId'] as String? ?? '',
-        itemName: map['itemName'] as String? ?? 'Öğe',
-      );
+  factory AiItemReference.fromMap(Map<String, dynamic> map) => AiItemReference(
+    itemType: map['itemType'] as String? ?? 'file',
+    itemId: map['itemId'] as String? ?? '',
+    itemName: map['itemName'] as String? ?? 'Öğe',
+  );
 }
 
 class AiItemAnalysis {
@@ -436,9 +434,8 @@ class AiItemAnalysis {
     members: (map['members'] as List? ?? const [])
         .whereType<Map>()
         .map(
-          (member) => AiItemReference.fromMap(
-            Map<String, dynamic>.from(member),
-          ),
+          (member) =>
+              AiItemReference.fromMap(Map<String, dynamic>.from(member)),
         )
         .toList(),
   );
@@ -465,6 +462,17 @@ class Note {
   double bottomBarOpacity;
   double bottomBarShadow;
   int? bottomBarColorValue;
+
+  /// Nota özel fotoğraf ölçüsü (px). `null` ise genel tercih kullanılır.
+  ///
+  /// Böylece "tüm notlar" varsayılanı bozulmadan tek bir notta farklı ölçü
+  /// kullanılabilir.
+  int? photoWidth;
+  int? photoHeight;
+
+  /// Video bölümünün düzeni: `list` (dikey) veya `strip` (yatay şerit).
+  String videoLayout;
+
   List<AudioItem> audios;
   List<DocumentItem> documents;
   List<VideoItem> videos;
@@ -508,6 +516,9 @@ class Note {
     this.bottomBarOpacity = 0.94,
     this.bottomBarShadow = 0.18,
     this.bottomBarColorValue,
+    this.photoWidth,
+    this.photoHeight,
+    this.videoLayout = 'list',
     List<AudioItem>? audios,
     List<DocumentItem>? documents,
     List<VideoItem>? videos,
@@ -612,6 +623,9 @@ class Note {
     'bottomBarOpacity': bottomBarOpacity,
     'bottomBarShadow': bottomBarShadow,
     'bottomBarColorValue': bottomBarColorValue,
+    'photoWidth': photoWidth,
+    'photoHeight': photoHeight,
+    'videoLayout': videoLayout,
     'audios': audios.map((a) => a.toMap()).toList(),
     'documents': documents.map((d) => d.toMap()).toList(),
     'videos': videos.map((v) => v.toMap()).toList(),
@@ -698,6 +712,18 @@ class Note {
           )
         : <String, AiItemAnalysis>{};
 
+    // Nota özel fotoğraf ölçüsü: aralık dışı ya da eksik kayıt genel tercihe
+    // düşsün diye burada doğrulanır (72–512 px).
+    final rawPhotoWidth = (map['photoWidth'] as num?)?.toInt();
+    final rawPhotoHeight = (map['photoHeight'] as num?)?.toInt();
+    final hasPhotoSize =
+        rawPhotoWidth != null &&
+        rawPhotoHeight != null &&
+        rawPhotoWidth >= 72 &&
+        rawPhotoWidth <= 512 &&
+        rawPhotoHeight >= 72 &&
+        rawPhotoHeight <= 512;
+
     // Konumlar
     final locations = (map['locations'] as List<dynamic>? ?? [])
         .whereType<Map<String, dynamic>>()
@@ -741,6 +767,9 @@ class Note {
       bottomBarOpacity: (map['bottomBarOpacity'] as num?)?.toDouble() ?? 0.94,
       bottomBarShadow: (map['bottomBarShadow'] as num?)?.toDouble() ?? 0.18,
       bottomBarColorValue: (map['bottomBarColorValue'] as num?)?.toInt(),
+      photoWidth: hasPhotoSize ? rawPhotoWidth : null,
+      photoHeight: hasPhotoSize ? rawPhotoHeight : null,
+      videoLayout: map['videoLayout'] == 'strip' ? 'strip' : 'list',
       audios: audios,
       documents: docs,
       videos: videos,

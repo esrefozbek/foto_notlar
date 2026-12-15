@@ -21,6 +21,11 @@ class BottomBarShadowSettings {
     this.bottomMargin = 12,
     this.borderRadius = 28,
     this.barHeight = 56,
+    this.perCorner = false,
+    this.cornerTopLeft = 28,
+    this.cornerTopRight = 28,
+    this.cornerBottomLeft = 28,
+    this.cornerBottomRight = 28,
   });
 
   /// Gölge tamamen kapatılabilir.
@@ -49,11 +54,40 @@ class BottomBarShadowSettings {
   /// Gölgenin ekran kenarında kırpılmaması için de kullanılır.
   final double bottomMargin;
 
-  /// Alt çubuğun köşe yarıçapı (px).
+  /// Alt çubuğun köşe yarıçapı (px). Toptan (hepsi) değeridir.
   final double borderRadius;
 
   /// Alt çubuğun yüksekliği (px).
   final double barHeight;
+
+  /// Açıkken dört köşe ayrı ayrı kullanılır; kapalıyken [borderRadius].
+  final bool perCorner;
+
+  /// Tek tek köşe yarıçapları (px).
+  final double cornerTopLeft;
+  final double cornerTopRight;
+  final double cornerBottomLeft;
+  final double cornerBottomRight;
+
+  /// Çizimde kullanılacak gerçek köşe yarıçapları.
+  BorderRadius get effectiveBorderRadius => perCorner
+      ? BorderRadius.only(
+          topLeft: Radius.circular(cornerTopLeft),
+          topRight: Radius.circular(cornerTopRight),
+          bottomLeft: Radius.circular(cornerBottomLeft),
+          bottomRight: Radius.circular(cornerBottomRight),
+        )
+      : BorderRadius.circular(borderRadius);
+
+  /// Tek sayı gereken yerler (çubuk içi düğme zeminleri) için en büyük köşe.
+  double get maxCornerRadius {
+    if (!perCorner) return borderRadius;
+    var max = cornerTopLeft;
+    if (cornerTopRight > max) max = cornerTopRight;
+    if (cornerBottomLeft > max) max = cornerBottomLeft;
+    if (cornerBottomRight > max) max = cornerBottomRight;
+    return max;
+  }
 
   // ── Hazır stiller ────────────────────────────────────────────────────────
   static const BottomBarShadowSettings none = BottomBarShadowSettings(
@@ -84,6 +118,23 @@ class BottomBarShadowSettings {
     colorValue: null,
   );
 
+  /// Not içindeki fotoğraf kartları için varsayılan.
+  ///
+  /// Fotoğraflar çubuktan çok daha küçük olduğu için gölge daha dar ve daha
+  /// saydam tutulur; aksi hâlde leke gibi görünür.
+  static const BottomBarShadowSettings photoDefault = BottomBarShadowSettings(
+    opacity: 0.22,
+    blurRadius: 18,
+    spreadRadius: -2,
+    offsetY: 6,
+    borderRadius: 16,
+    barHeight: 56,
+    cornerTopLeft: 16,
+    cornerTopRight: 16,
+    cornerBottomLeft: 16,
+    cornerBottomRight: 16,
+  );
+
   static const List<({String label, BottomBarShadowSettings settings})>
   presets = [
     (label: 'Yok', settings: none),
@@ -94,6 +145,29 @@ class BottomBarShadowSettings {
   ];
 
   bool get isAutoColor => colorValue == null;
+
+  /// Gölge özelliklerini başka bir ayardan alır; geometri korunur.
+  ///
+  /// "Alt çubuğun gölgesini fotoğrafa taşı" gibi işlemlerde kullanılır.
+  BottomBarShadowSettings withShadowOf(BottomBarShadowSettings other) {
+    return BottomBarShadowSettings(
+      enabled: other.enabled,
+      opacity: other.opacity,
+      blurRadius: other.blurRadius,
+      spreadRadius: other.spreadRadius,
+      offsetX: other.offsetX,
+      offsetY: other.offsetY,
+      colorValue: other.colorValue,
+      bottomMargin: bottomMargin,
+      borderRadius: borderRadius,
+      barHeight: barHeight,
+      perCorner: perCorner,
+      cornerTopLeft: cornerTopLeft,
+      cornerTopRight: cornerTopRight,
+      cornerBottomLeft: cornerBottomLeft,
+      cornerBottomRight: cornerBottomRight,
+    );
+  }
 
   /// Gölgeyi oluşturan [BoxShadow] katmanları.
   ///
@@ -137,7 +211,19 @@ class BottomBarShadowSettings {
     double? bottomMargin,
     double? borderRadius,
     double? barHeight,
+    bool? perCorner,
+    double? cornerTopLeft,
+    double? cornerTopRight,
+    double? cornerBottomLeft,
+    double? cornerBottomRight,
   }) {
+    // Toptan kaydırıcı (borderRadius) dört köşeyi birlikte yazar; tek tek moda
+    // geçilirken de köşeler bu değerden başlar.
+    final nextRadius = borderRadius ?? this.borderRadius;
+    final nextPerCorner = perCorner ?? this.perCorner;
+    final useMasterForCorners =
+        borderRadius != null || (perCorner == true && !this.perCorner);
+
     return BottomBarShadowSettings(
       enabled: enabled ?? this.enabled,
       opacity: opacity ?? this.opacity,
@@ -147,8 +233,21 @@ class BottomBarShadowSettings {
       offsetY: offsetY ?? this.offsetY,
       colorValue: clearColor ? null : (colorValue ?? this.colorValue),
       bottomMargin: bottomMargin ?? this.bottomMargin,
-      borderRadius: borderRadius ?? this.borderRadius,
+      borderRadius: nextRadius,
       barHeight: barHeight ?? this.barHeight,
+      perCorner: nextPerCorner,
+      cornerTopLeft: useMasterForCorners
+          ? nextRadius
+          : (cornerTopLeft ?? this.cornerTopLeft),
+      cornerTopRight: useMasterForCorners
+          ? nextRadius
+          : (cornerTopRight ?? this.cornerTopRight),
+      cornerBottomLeft: useMasterForCorners
+          ? nextRadius
+          : (cornerBottomLeft ?? this.cornerBottomLeft),
+      cornerBottomRight: useMasterForCorners
+          ? nextRadius
+          : (cornerBottomRight ?? this.cornerBottomRight),
     );
   }
 
@@ -163,6 +262,11 @@ class BottomBarShadowSettings {
     'bottomMargin': bottomMargin,
     'borderRadius': borderRadius,
     'barHeight': barHeight,
+    'perCorner': perCorner,
+    'cornerTopLeft': cornerTopLeft,
+    'cornerTopRight': cornerTopRight,
+    'cornerBottomLeft': cornerBottomLeft,
+    'cornerBottomRight': cornerBottomRight,
   };
 
   factory BottomBarShadowSettings.fromJson(Map<String, dynamic> map) {
@@ -173,6 +277,10 @@ class BottomBarShadowSettings {
 
     const fallback = BottomBarShadowSettings();
     final rawColor = map['colorValue'];
+    final radius = readDouble(
+      'borderRadius',
+      fallback.borderRadius,
+    ).clamp(0.0, 40.0);
     return BottomBarShadowSettings(
       enabled: map['enabled'] is bool
           ? map['enabled'] as bool
@@ -192,11 +300,19 @@ class BottomBarShadowSettings {
         'bottomMargin',
         fallback.bottomMargin,
       ).clamp(0.0, 96.0),
-      borderRadius: readDouble(
-        'borderRadius',
-        fallback.borderRadius,
-      ).clamp(0.0, 40.0),
+      borderRadius: radius,
       barHeight: readDouble('barHeight', fallback.barHeight).clamp(52.0, 88.0),
+      // Eski kayıtlarda köşe alanları yok: toptan değerden türetilir.
+      perCorner: map['perCorner'] is bool
+          ? map['perCorner'] as bool
+          : fallback.perCorner,
+      cornerTopLeft: readDouble('cornerTopLeft', radius).clamp(0.0, 40.0),
+      cornerTopRight: readDouble('cornerTopRight', radius).clamp(0.0, 40.0),
+      cornerBottomLeft: readDouble('cornerBottomLeft', radius).clamp(0.0, 40.0),
+      cornerBottomRight: readDouble(
+        'cornerBottomRight',
+        radius,
+      ).clamp(0.0, 40.0),
     );
   }
 
@@ -212,7 +328,12 @@ class BottomBarShadowSettings {
         other.colorValue == colorValue &&
         other.bottomMargin == bottomMargin &&
         other.borderRadius == borderRadius &&
-        other.barHeight == barHeight;
+        other.barHeight == barHeight &&
+        other.perCorner == perCorner &&
+        other.cornerTopLeft == cornerTopLeft &&
+        other.cornerTopRight == cornerTopRight &&
+        other.cornerBottomLeft == cornerBottomLeft &&
+        other.cornerBottomRight == cornerBottomRight;
   }
 
   /// Yalnızca gölge özelliklerini karşılaştırır (hazır stil çipleri için).
@@ -241,6 +362,11 @@ class BottomBarShadowSettings {
     bottomMargin,
     borderRadius,
     barHeight,
+    perCorner,
+    cornerTopLeft,
+    cornerTopRight,
+    cornerBottomLeft,
+    cornerBottomRight,
   );
 
   @override
@@ -248,23 +374,48 @@ class BottomBarShadowSettings {
       'BottomBarShadowSettings(enabled: $enabled, opacity: $opacity, '
       'blur: $blurRadius, spread: $spreadRadius, offset: ($offsetX, $offsetY), '
       'color: $colorValue, margin: $bottomMargin, radius: $borderRadius, '
-      'height: $barHeight)';
+      'height: $barHeight, perCorner: $perCorner, corners: '
+      '[$cornerTopLeft, $cornerTopRight, $cornerBottomLeft, $cornerBottomRight])';
 }
 
 /// Alt çubuk gölgesi ayarlarını tüm uygulama için saklar ve yayınlar.
 ///
 /// `BottomBarShadowBox` bu denetleyiciyi dinlediği için gölge ayarı
 /// kaydedildiği anda açık olan tüm ekranlarda canlı güncellenir.
-class BottomBarShadowController extends ChangeNotifier {
-  BottomBarShadowController._();
+///
+/// Fotoğraf gölgesi gibi başka yüzeyler de aynı depo tabanını kullanır;
+/// bkz. `PhotoShadowController`.
+class BottomBarShadowController extends ShadowSettingsStore {
+  BottomBarShadowController._()
+    : super(
+        storageKey: 'bottom_bar_shadow_settings_v1',
+        fallback: BottomBarShadowSettings.premium,
+        legacyBlurKey: 'home_bottom_bar_shadow',
+      );
 
   static final BottomBarShadowController instance =
       BottomBarShadowController._();
+}
 
-  static const String _storageKey = 'bottom_bar_shadow_settings_v1';
-  static const String _legacyBlurKey = 'home_bottom_bar_shadow';
+/// Gölge ayarlarını `SharedPreferences` üzerinde saklayan ortak depo.
+///
+/// Tek bir [BottomBarShadowSettings] modeli kullanılır; hangi yüzeye ait
+/// olduğu yalnızca depo anahtarı ve varsayılanıyla ayrılır.
+class ShadowSettingsStore extends ChangeNotifier {
+  ShadowSettingsStore({
+    required this.storageKey,
+    required BottomBarShadowSettings fallback,
+    this.legacyBlurKey,
+  }) : _fallback = fallback,
+       _settings = fallback;
 
-  BottomBarShadowSettings _settings = BottomBarShadowSettings.premium;
+  final String storageKey;
+
+  /// Eski sürümde yalnızca gölge yüzdesi tutuluyordu; varsa buradan okunur.
+  final String? legacyBlurKey;
+
+  final BottomBarShadowSettings _fallback;
+  BottomBarShadowSettings _settings;
   bool _loaded = false;
 
   BottomBarShadowSettings get settings => _settings;
@@ -272,7 +423,7 @@ class BottomBarShadowController extends ChangeNotifier {
 
   Future<void> load() async {
     final preferences = await SharedPreferences.getInstance();
-    final raw = preferences.getString(_storageKey);
+    final raw = preferences.getString(storageKey);
     if (raw != null) {
       try {
         final decoded = jsonDecode(raw);
@@ -286,10 +437,12 @@ class BottomBarShadowController extends ChangeNotifier {
         // Bozuk kayıt: varsayılanlara düş.
       }
     }
-    // Eski sürümden geçiş: yalnızca "gölge yüzdesi" vardı; bulanıklığa çevir.
-    final legacy = preferences.getDouble(_legacyBlurKey);
+    // Eski sürümden geçiş: yüzde değeri bulanıklığa çevrilir.
+    final legacy = legacyBlurKey == null
+        ? null
+        : preferences.getDouble(legacyBlurKey!);
     if (legacy != null) {
-      _settings = BottomBarShadowSettings.premium.copyWith(
+      _settings = _fallback.copyWith(
         opacity: 0.34,
         blurRadius: (6 + legacy * 28).clamp(0.0, 64.0),
         spreadRadius: 0,
@@ -305,8 +458,8 @@ class BottomBarShadowController extends ChangeNotifier {
     _loaded = true;
     notifyListeners();
     final preferences = await SharedPreferences.getInstance();
-    await preferences.setString(_storageKey, jsonEncode(value.toJson()));
+    await preferences.setString(storageKey, jsonEncode(value.toJson()));
   }
 
-  Future<void> reset() => save(BottomBarShadowSettings.premium);
+  Future<void> reset() => save(_fallback);
 }
