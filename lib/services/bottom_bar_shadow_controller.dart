@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -277,10 +278,11 @@ class BottomBarShadowSettings {
 
     const fallback = BottomBarShadowSettings();
     final rawColor = map['colorValue'];
+    // Fotoğraf köşeleri daire olacak kadar büyüyebilir (en fazla 256 px).
     final radius = readDouble(
       'borderRadius',
       fallback.borderRadius,
-    ).clamp(0.0, 40.0);
+    ).clamp(0.0, 256.0);
     return BottomBarShadowSettings(
       enabled: map['enabled'] is bool
           ? map['enabled'] as bool
@@ -306,13 +308,16 @@ class BottomBarShadowSettings {
       perCorner: map['perCorner'] is bool
           ? map['perCorner'] as bool
           : fallback.perCorner,
-      cornerTopLeft: readDouble('cornerTopLeft', radius).clamp(0.0, 40.0),
-      cornerTopRight: readDouble('cornerTopRight', radius).clamp(0.0, 40.0),
-      cornerBottomLeft: readDouble('cornerBottomLeft', radius).clamp(0.0, 40.0),
+      cornerTopLeft: readDouble('cornerTopLeft', radius).clamp(0.0, 256.0),
+      cornerTopRight: readDouble('cornerTopRight', radius).clamp(0.0, 256.0),
+      cornerBottomLeft: readDouble(
+        'cornerBottomLeft',
+        radius,
+      ).clamp(0.0, 256.0),
       cornerBottomRight: readDouble(
         'cornerBottomRight',
         radius,
-      ).clamp(0.0, 40.0),
+      ).clamp(0.0, 256.0),
     );
   }
 
@@ -376,6 +381,103 @@ class BottomBarShadowSettings {
       'color: $colorValue, margin: $bottomMargin, radius: $borderRadius, '
       'height: $barHeight, perCorner: $perCorner, corners: '
       '[$cornerTopLeft, $cornerTopRight, $cornerBottomLeft, $cornerBottomRight])';
+}
+
+/// Fotoğraf kartlarının gölge sınırları.
+///
+/// Alt çubuk ayarları büyük bir yüzey için tasarlandığından aynı uç değerler
+/// fotoğraf kartlarında dev bir lekeye dönüşüyor ve şerit kenarında düz kesik
+/// görünüyordu. Bu sınırlar hem stüdyodaki kaydırıcılarda hem de çizimde
+/// geçerlidir; böylece "fulle" denilen yerde bile gölge kutusuna sığar.
+abstract final class PhotoShadowLimits {
+  static const double maxOpacity = 0.7;
+  static const double maxBlur = 40;
+  static const double minSpread = -20;
+  static const double maxSpread = 12;
+  static const double maxOffsetY = 32;
+  static const double maxOffsetX = 24;
+
+  /// Fotoğraf köşesi bu yarıçapa kadar yuvarlanabilir; kare bir fotoğrafta
+  /// 256 px tam daire anlamına gelir.
+  static const double maxRadius = 256;
+
+  /// Skia'nın bulanıklık yayılımı: sigma ≈ blur × 0.577 + 0.5.
+  static const double _sigmaFactor = 0.57735;
+
+  static BottomBarShadowSettings clamp(BottomBarShadowSettings value) {
+    final base = value.copyWith(
+      opacity: value.opacity.clamp(0.0, maxOpacity),
+      blurRadius: value.blurRadius.clamp(0.0, maxBlur),
+      spreadRadius: value.spreadRadius.clamp(minSpread, maxSpread),
+      offsetX: value.offsetX.clamp(-maxOffsetX, maxOffsetX),
+      offsetY: value.offsetY.clamp(-maxOffsetY, maxOffsetY),
+    );
+    // Eski kayıtlarda kalan büyük köşe değerleri de sınırın üstüne çıkmasın;
+    // "Daire yap" en fazla 256 px'dir. Toptan değer, tek tek köşeleri ezmesin
+    // diye yalnızca perCorner kapalıyken toptan yarıçap güncellenir.
+    if (base.perCorner) {
+      return base.copyWith(
+        cornerTopLeft: base.cornerTopLeft.clamp(0.0, maxRadius),
+        cornerTopRight: base.cornerTopRight.clamp(0.0, maxRadius),
+        cornerBottomLeft: base.cornerBottomLeft.clamp(0.0, maxRadius),
+        cornerBottomRight: base.cornerBottomRight.clamp(0.0, maxRadius),
+      );
+    }
+    return base.copyWith(borderRadius: base.borderRadius.clamp(0.0, maxRadius));
+  }
+
+  /// Gölgenin (kayma hariç) kart dışına taştığı mesafe.
+  ///
+  /// Değerler önce kart sınırlarına çekilir; böylece eski kayıtlardaki uç
+  /// ayarlar da çizimle aynı sonucu verir.
+  static double blurExtent(BottomBarShadowSettings value) {
+    final v = clamp(value);
+    if (!v.enabled || v.opacity <= 0) return 0;
+    final sigma = v.blurRadius * _sigmaFactor + 0.5;
+    return math.max(0.0, 3 * sigma + v.spreadRadius);
+  }
+
+  static double topExtent(BottomBarShadowSettings value) {
+    final v = clamp(value);
+    return math.max(0.0, blurExtent(v) - v.offsetY);
+  }
+
+  static double bottomExtent(BottomBarShadowSettings value) {
+    final v = clamp(value);
+    return math.max(0.0, blurExtent(v) + v.offsetY);
+  }
+
+  /// Gölgenin üstte taştığı kadar boşluk (kayma yönüne duyarlı).
+  static double topAllowance(BottomBarShadowSettings value) {
+    final v = clamp(value);
+    final extent = blurExtent(v);
+    if (extent <= 0) return 4;
+    return (extent - v.offsetY + 4).clamp(4.0, 140.0);
+  }
+
+  /// Gölgenin altta taştığı kadar boşluk; [captionSpace] varsa fotoğrafın
+  /// altındaki metin balonu bu payın bir kısmını zaten doldurur.
+  static double bottomAllowance(
+    BottomBarShadowSettings value, {
+    double captionSpace = 0,
+  }) {
+    final v = clamp(value);
+    final extent = blurExtent(v);
+    if (extent <= 0) return 4;
+    return (extent + v.offsetY + 4 - captionSpace).clamp(4.0, 140.0);
+  }
+
+  /// Şeridin ilk/son öğesinin yanlarında bırakılacak pay.
+  ///
+  /// Yatay kaydırılan listede ilk fotoğrafın sol gölgesi liste sınırında
+  /// kırpılıyordu; bu pay o kenarı da kurtarır. Stüdyo önizlemesi gibi
+  /// her iki yönde de eşit nefes payı gereken yerlerde kullanılır.
+  static double horizontalAllowance(BottomBarShadowSettings value) {
+    final v = clamp(value);
+    final extent = blurExtent(v);
+    if (extent <= 0) return 0;
+    return (extent + v.offsetX.abs() + 4).clamp(0.0, 120.0);
+  }
 }
 
 /// Alt çubuk gölgesi ayarlarını tüm uygulama için saklar ve yayınlar.

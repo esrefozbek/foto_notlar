@@ -2213,15 +2213,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
 
   void _lockApp() {
     final navigator = Navigator.of(context);
-    navigator.pushReplacement(
+    // Kilit ekranı, açık sayfanın (ör. not düzenleyici) üzerine eklenir;
+    // böylece kamera/galeri gibi arka plana atıp geri dönen akışlarda
+    // düzenleyici ve seçilen medya korunur. Eskiden pushReplacement ile
+    // düzenleyici yok edildiği için kameradan dönen fotoğraf kayboluyordu.
+    navigator.push(
       MaterialPageRoute(
-        builder: (_) => LockScreen(
-          mode: LockScreenMode.unlock,
-          onSuccess: () {
-            navigator.pushReplacement(
-              MaterialPageRoute(builder: (_) => const HomeScreen()),
-            );
-          },
+        builder: (_) => PopScope(
+          // Kilit ekranı geri tuşuyla atlanamaz.
+          canPop: false,
+          child: LockScreen(
+            mode: LockScreenMode.unlock,
+            onSuccess: () {
+              _isAutoLocking = false;
+              if (navigator.canPop()) navigator.pop();
+            },
+          ),
         ),
       ),
     );

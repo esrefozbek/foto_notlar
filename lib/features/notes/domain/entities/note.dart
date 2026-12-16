@@ -441,6 +441,81 @@ class AiItemAnalysis {
   );
 }
 
+/// Fotoğrafa bağlı not metninin biçimi.
+enum PhotoNoteFormat {
+  /// Düz metin: biçimlendirme yorumlanmaz.
+  plain,
+
+  /// Markdown: başlık, liste, kalın/italik/kod ve bağlantı desteklenir.
+  markdown,
+
+  /// Zengin: ilk satır başlık olur; kalın, italik, vurgu ve kod desteklenir.
+  rich,
+}
+
+/// Tek bir fotoğrafın altında gösterilen metin ve biçimi.
+class PhotoNote {
+  const PhotoNote({
+    required this.text,
+    this.format = PhotoNoteFormat.plain,
+    this.titleColorValue,
+    this.textColorValue,
+  });
+
+  final String text;
+  final PhotoNoteFormat format;
+
+  /// Başlık ve `#` başlıklarının rengi. `null` ise temanın vurgu rengi
+  /// kullanılır.
+  final int? titleColorValue;
+
+  /// Gövde metninin rengi. `null` ise notun kendi metin rengi kullanılır.
+  final int? textColorValue;
+
+  bool get isEmpty => text.trim().isEmpty;
+
+  PhotoNote copyWith({
+    String? text,
+    PhotoNoteFormat? format,
+    int? titleColorValue,
+    int? textColorValue,
+  }) => PhotoNote(
+    text: text ?? this.text,
+    format: format ?? this.format,
+    titleColorValue: titleColorValue ?? this.titleColorValue,
+    textColorValue: textColorValue ?? this.textColorValue,
+  );
+
+  Map<String, dynamic> toMap() => {
+    'text': text,
+    'format': format.name,
+    if (titleColorValue != null) 'titleColorValue': titleColorValue,
+    if (textColorValue != null) 'textColorValue': textColorValue,
+  };
+
+  factory PhotoNote.fromMap(Map<String, dynamic> map) => PhotoNote(
+    text: map['text'] as String? ?? '',
+    format: PhotoNoteFormat.values.firstWhere(
+      (value) => value.name == map['format'],
+      orElse: () => PhotoNoteFormat.plain,
+    ),
+    titleColorValue: (map['titleColorValue'] as num?)?.toInt(),
+    textColorValue: (map['textColorValue'] as num?)?.toInt(),
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is PhotoNote &&
+      other.text == text &&
+      other.format == format &&
+      other.titleColorValue == titleColorValue &&
+      other.textColorValue == textColorValue;
+
+  @override
+  int get hashCode =>
+      Object.hash(text, format, titleColorValue, textColorValue);
+}
+
 /// A note and its local file references.
 class Note {
   final String id;
@@ -451,6 +526,9 @@ class Note {
   DateTime updatedAt;
   List<String> imagesFilePaths;
   Map<String, String> imageDisplayNames;
+
+  /// Fotoğraf yoluna göre saklanan fotoğraf altı metinleri.
+  Map<String, PhotoNote> imageNotes;
   String? coverThumbnailPath;
   String? backgroundImagePath;
   bool hideAppBackground;
@@ -470,8 +548,17 @@ class Note {
   int? photoWidth;
   int? photoHeight;
 
+  /// Nota özel video kartı ölçüsü (px). `null` ise video kartları fotoğraf
+  /// ölçüsünü izler; böylece eski notlarda görünüm değişmez.
+  int? videoWidth;
+  int? videoHeight;
+
   /// Video bölümünün düzeni: `list` (dikey) veya `strip` (yatay şerit).
   String videoLayout;
+
+  /// Not içindeki bölümlerin (yazı, fotoğraf, ses, belge, video, konum,
+  /// alarm) görünüm sırası. Boş liste varsayılan sırayı ifade eder.
+  List<String> sectionOrder;
 
   List<AudioItem> audios;
   List<DocumentItem> documents;
@@ -505,6 +592,7 @@ class Note {
     required this.updatedAt,
     List<String>? imagesFilePaths,
     Map<String, String>? imageDisplayNames,
+    Map<String, PhotoNote>? imageNotes,
     this.coverThumbnailPath,
     this.backgroundImagePath,
     this.hideAppBackground = false,
@@ -518,7 +606,10 @@ class Note {
     this.bottomBarColorValue,
     this.photoWidth,
     this.photoHeight,
+    this.videoWidth,
+    this.videoHeight,
     this.videoLayout = 'list',
+    List<String>? sectionOrder,
     List<AudioItem>? audios,
     List<DocumentItem>? documents,
     List<VideoItem>? videos,
@@ -541,7 +632,9 @@ class Note {
     this.aiEngine,
   }) : imagesFilePaths = imagesFilePaths ?? [],
        imageDisplayNames = imageDisplayNames ?? {},
+       imageNotes = imageNotes ?? {},
        backgroundImageDisplaySettings = backgroundImageDisplaySettings ?? {},
+       sectionOrder = sectionOrder ?? [],
        audios = audios ?? [],
        documents = documents ?? [],
        videos = videos ?? [],
@@ -612,6 +705,7 @@ class Note {
     'updatedAt': updatedAt.toIso8601String(),
     'imagesFilePaths': imagesFilePaths,
     'imageDisplayNames': imageDisplayNames,
+    'imageNotes': imageNotes.map((key, note) => MapEntry(key, note.toMap())),
     'coverThumbnailPath': coverThumbnailPath,
     'backgroundImagePath': backgroundImagePath,
     'hideAppBackground': hideAppBackground,
@@ -625,7 +719,10 @@ class Note {
     'bottomBarColorValue': bottomBarColorValue,
     'photoWidth': photoWidth,
     'photoHeight': photoHeight,
+    'videoWidth': videoWidth,
+    'videoHeight': videoHeight,
     'videoLayout': videoLayout,
+    'sectionOrder': sectionOrder,
     'audios': audios.map((a) => a.toMap()).toList(),
     'documents': documents.map((d) => d.toMap()).toList(),
     'videos': videos.map((v) => v.toMap()).toList(),
@@ -662,6 +759,17 @@ class Note {
             (key, value) => MapEntry(key.toString(), value.toString()),
           )
         : <String, String>{};
+    final rawImageNotes = map['imageNotes'];
+    final imageNotes = <String, PhotoNote>{};
+    if (rawImageNotes is Map) {
+      for (final entry in rawImageNotes.entries) {
+        final value = entry.value;
+        if (value is Map) {
+          final note = PhotoNote.fromMap(Map<String, dynamic>.from(value));
+          if (!note.isEmpty) imageNotes[entry.key.toString()] = note;
+        }
+      }
+    }
     final rawTextBlocks = map['textBlocks'];
     final textBlocks = rawTextBlocks is List
         ? rawTextBlocks.whereType<Map<String, dynamic>>().map((rawBlock) {
@@ -724,6 +832,18 @@ class Note {
         rawPhotoHeight >= 72 &&
         rawPhotoHeight <= 512;
 
+    // Video kartı ölçüsü de aynı aralıkta doğrulanır; eksik/bozuk kayıt
+    // fotoğraf ölçüsünü izlemeye devam eder.
+    final rawVideoWidth = (map['videoWidth'] as num?)?.toInt();
+    final rawVideoHeight = (map['videoHeight'] as num?)?.toInt();
+    final hasVideoSize =
+        rawVideoWidth != null &&
+        rawVideoHeight != null &&
+        rawVideoWidth >= 72 &&
+        rawVideoWidth <= 512 &&
+        rawVideoHeight >= 72 &&
+        rawVideoHeight <= 512;
+
     // Konumlar
     final locations = (map['locations'] as List<dynamic>? ?? [])
         .whereType<Map<String, dynamic>>()
@@ -748,6 +868,7 @@ class Note {
       updatedAt: DateTime.tryParse(map['updatedAt'] ?? '') ?? DateTime.now(),
       imagesFilePaths: imagePaths,
       imageDisplayNames: imageDisplayNames,
+      imageNotes: imageNotes,
       coverThumbnailPath: map['coverThumbnailPath'] as String?,
       backgroundImagePath: map['backgroundImagePath'] as String?,
       hideAppBackground: map['hideAppBackground'] as bool? ?? false,
@@ -769,7 +890,12 @@ class Note {
       bottomBarColorValue: (map['bottomBarColorValue'] as num?)?.toInt(),
       photoWidth: hasPhotoSize ? rawPhotoWidth : null,
       photoHeight: hasPhotoSize ? rawPhotoHeight : null,
+      videoWidth: hasVideoSize ? rawVideoWidth : null,
+      videoHeight: hasVideoSize ? rawVideoHeight : null,
       videoLayout: map['videoLayout'] == 'strip' ? 'strip' : 'list',
+      sectionOrder: map['sectionOrder'] is List
+          ? (map['sectionOrder'] as List).whereType<String>().toList()
+          : <String>[],
       audios: audios,
       documents: docs,
       videos: videos,

@@ -5,8 +5,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:foto_notlar/features/notes/domain/entities/note.dart';
 import 'package:foto_notlar/features/notes/presentation/screens/note_edit_screen.dart';
+import 'package:foto_notlar/features/notes/presentation/widgets/photo_size_sheet.dart';
 
-/// Fotoğraf boyutu menüsü, düzenleyicinin alt araç çubuğundaki
+/// Fotoğraf/video görünümü menüsü, düzenleyicinin alt araç çubuğundaki
 /// "Biçimlendirme ve görünüm" düğmesinden açılan alt sayfada yer alır.
 Future<void> _openPhotoSizeMenu(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Biçimlendirme ve görünüm'));
@@ -15,7 +16,7 @@ Future<void> _openPhotoSizeMenu(WidgetTester tester) async {
   // Alt sayfa açıldı mı? İlk bölüm başlığı görünür olmalı.
   expect(find.text('Sayfa yazı tipi'), findsOneWidget);
 
-  final photoSizeItem = find.text('Fotoğraf boyutu');
+  final photoSizeItem = find.text('Fotoğraf görünümü');
   // Seçenek listenin altında kaldığı için sayfa kaydırılarak görünür yapılır.
   final sheet = find.byType(ListView).last;
   for (
@@ -40,7 +41,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('photo size menu saves the selected preset', (tester) async {
+  testWidgets('photo size menu saves the entered size', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: NoteEditScreen(
@@ -57,7 +58,24 @@ void main() {
     await tester.pumpAndSettle();
 
     await _openPhotoSizeMenu(tester);
-    await tester.tap(find.text('72 × 72 px'));
+    final allScope = find.text('Tüm notlar');
+    await tester.ensureVisible(allScope);
+    await tester.pumpAndSettle();
+    await tester.tap(allScope);
+    await tester.pumpAndSettle();
+    final exactToggle = find.byTooltip('Tam değer gir');
+    await tester.ensureVisible(exactToggle);
+    await tester.pumpAndSettle();
+    await tester.tap(exactToggle);
+    await tester.pumpAndSettle();
+
+    final fields = find.descendant(
+      of: find.byType(PhotoSizeSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, '72');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Uygula'));
     await tester.pumpAndSettle();
 
     final preferences = await SharedPreferences.getInstance();
@@ -83,22 +101,93 @@ void main() {
     await tester.pumpAndSettle();
 
     await _openPhotoSizeMenu(tester);
-    await tester.tap(find.text('Özel ölçüler'));
+    final allScope = find.text('Tüm notlar');
+    await tester.ensureVisible(allScope);
+    await tester.pumpAndSettle();
+    await tester.tap(allScope);
+    await tester.pumpAndSettle();
+    // Kare kilit açıkken tek alan vardır; ayrı genişlik/yükseklik için
+    // kilidi kapat.
+    final squareSwitch = find.text('Kare (1:1)');
+    await tester.ensureVisible(squareSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(squareSwitch);
+    await tester.pumpAndSettle();
+    final exactToggle = find.byTooltip('Tam değer gir');
+    await tester.ensureVisible(exactToggle);
+    await tester.pumpAndSettle();
+    await tester.tap(exactToggle);
     await tester.pumpAndSettle();
 
-    final fields = find.byType(TextFormField);
+    final fields = find.descendant(
+      of: find.byType(PhotoSizeSheet),
+      matching: find.byType(TextField),
+    );
     await tester.enterText(fields.at(0), '60');
     await tester.enterText(fields.at(1), '120');
-    await tester.tap(find.text('Uygula'));
     await tester.pumpAndSettle();
-    expect(find.text('72–512 px girin'), findsOneWidget);
+    expect(find.textContaining('72–512 px arasında'), findsOneWidget);
 
     await tester.enterText(fields.at(0), '96');
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Uygula'));
     await tester.pumpAndSettle();
 
     final preferences = await SharedPreferences.getInstance();
     expect(preferences.getString('note_editor_photo_size'), '96x120');
+  });
+
+  testWidgets('video target saves a separate card size', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NoteEditScreen(
+          note: Note(
+            id: 'video-size-note',
+            title: 'Video size note',
+            content: '',
+            createdAt: DateTime(2026),
+            updatedAt: DateTime(2026),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await _openPhotoSizeMenu(tester);
+    final allScope = find.text('Tüm notlar');
+    await tester.ensureVisible(allScope);
+    await tester.pumpAndSettle();
+    await tester.tap(allScope);
+    await tester.pumpAndSettle();
+
+    final videoTarget = find.descendant(
+      of: find.byType(PhotoSizeSheet),
+      matching: find.text('Video'),
+    );
+    await tester.ensureVisible(videoTarget);
+    await tester.pumpAndSettle();
+    await tester.tap(videoTarget);
+    await tester.pumpAndSettle();
+
+    final exactToggle = find.byTooltip('Tam değer gir');
+    await tester.ensureVisible(exactToggle);
+    await tester.pumpAndSettle();
+    await tester.tap(exactToggle);
+    await tester.pumpAndSettle();
+
+    final fields = find.descendant(
+      of: find.byType(PhotoSizeSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, '120');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Uygula'));
+    await tester.pumpAndSettle();
+
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString('note_editor_video_size'), '120x120');
+    // Video hedefi fotoğraf ölçüsünü değiştirmemeli.
+    expect(preferences.getString('note_editor_photo_size'), isNull);
   });
 
   testWidgets('text blocks render their Markdown preview', (tester) async {

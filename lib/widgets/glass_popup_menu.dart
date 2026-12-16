@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show SemanticsRole;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -189,6 +190,11 @@ class _GlassPopupRoute<T> extends PopupRoute<T> {
           scale: Tween<double>(begin: 0.94, end: 1).animate(curved),
           alignment: Alignment.topRight,
           child: Semantics(
+            // Menü öğeleri (PopupMenuItem) erişilebilirlikte bir menüye
+            // bağlı olmak zorundadır; özel rota kullandığımız için bu rolü
+            // açıkça veriyoruz. Aksi halde semantik ağacında "menu item"
+            // öğeleri menüsüz kalır.
+            role: SemanticsRole.menu,
             scopesRoute: true,
             explicitChildNodes: true,
             child: MatGlassPanel(

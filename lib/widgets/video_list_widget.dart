@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,6 +10,9 @@ import 'package:video_player/video_player.dart';
 
 import '../features/notes/data/datasources/local/note_file_storage.dart';
 import '../models/note.dart';
+import '../services/ai_animation_controller.dart';
+import '../services/bottom_bar_shadow_controller.dart';
+import '../services/media_spacing_controller.dart';
 import '../services/photo_shadow_controller.dart';
 import 'bottom_bar_shadow_studio.dart';
 import 'note_file_image.dart';
@@ -17,6 +21,7 @@ import 'selection_indicator.dart';
 import 'ai_indexed_badge.dart';
 import 'ai_glow_border.dart';
 import 'glass_popup_menu.dart';
+import 'mat_transparent.dart';
 
 class VideoListWidget extends StatelessWidget {
   final List<VideoItem> videos;
@@ -43,6 +48,12 @@ class VideoListWidget extends StatelessWidget {
   /// Düzen anahtarına basıldığında çağrılır; seçim notla saklanır.
   final ValueChanged<String>? onLayoutChanged;
 
+  /// Şerit (fotoğraf kartı) görünümündeki kart ölçüsü. Not düzenleyici
+  /// fotoğraf görünümü ölçüsünü verir; böylece video kartları da sabit
+  /// dikdörtgen yerine fotoğraf kartlarıyla aynı boyutta çizilir.
+  final double cardWidth;
+  final double cardHeight;
+
   const VideoListWidget({
     super.key,
     required this.videos,
@@ -62,6 +73,8 @@ class VideoListWidget extends StatelessWidget {
     this.aiBusyIds = const {},
     this.layout = 'list',
     this.onLayoutChanged,
+    this.cardWidth = 214,
+    this.cardHeight = 150,
   });
 
   Future<void> _showRenameDialog(BuildContext context, int index) async {
@@ -377,35 +390,68 @@ class VideoListWidget extends StatelessWidget {
 
   /// Yatay şerit düzeni: fotoğraf şeridiyle aynı ritim, kapak + oynat.
   ///
-  /// Şerit yüksekliği gölge ayarına göre nefes payı bırakır; böylece kart
-  /// gölgesi üstten/alttan kırpılmaz.
+  /// Şerit yüksekliği gölge ve AI ışık halesi ayarına göre nefes payı
+  /// bırakır; böylece kart gölgesi ve ışık üstten/alttan kırpılmaz.
   Widget _buildStrip(BuildContext context, Color accentColor) {
     return ListenableBuilder(
-      listenable: PhotoShadowController.instance,
+      listenable: Listenable.merge([
+        PhotoShadowController.instance,
+        AiAnimationController.instance,
+        MediaSpacingController.instance,
+      ]),
       builder: (context, _) {
         final shadow = PhotoShadowController.instance.settings;
-        final vertical = shadow.enabled
-            ? (shadow.blurRadius * 0.55 + shadow.offsetY.abs() + 2)
-                  .clamp(8.0, 40.0)
-                  .toDouble()
-            : 8.0;
+        // AI ışık halesi yalnızca işlem sürerken görünür; boşuna boşluk
+        // bırakmamak için pay sadece o an çalışan video varsa verilir.
+        final glow = aiBusyIds.isNotEmpty
+            ? AiGlowGeometry.extent(AiAnimationController.instance.settings)
+            : 0.0;
+        final top = math.max(PhotoShadowLimits.topAllowance(shadow), glow);
+        final bottom = math.max(
+          PhotoShadowLimits.bottomAllowance(shadow),
+          glow,
+        );
+        // Şerit tam genişlikte olduğu için 20 px'lik sayfa boşluğu ekran
+        // kenarında nefes payı bırakır; gölge yönüne göre ekstra pay
+        // eklenmez. AI halesi için yalnızca işlem sürerken pay verilir.
+        const baseHorizontal = 20.0;
+        final leftPadding = math.max(baseHorizontal, glow);
+        final rightPadding = math.max(baseHorizontal, glow);
+        final spacing = MediaSpacingController.instance.spacing;
+        // Şerit, not sayfasının 20 px'lik iç boşluğundan bağımsız olarak
+        // ekran genişliğine yayılır; gölge nefes payı iki kez eklenmez.
+        final safePadding = MediaQuery.paddingOf(context);
+        final stripWidth =
+            MediaQuery.sizeOf(context).width -
+            safePadding.left -
+            safePadding.right;
         return SizedBox(
-          height: _kStripCardHeight + vertical * 2,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: EdgeInsets.symmetric(vertical: vertical),
-            itemCount: videos.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (context, index) =>
-                _buildStripCard(context, index, accentColor),
+          height: cardHeight + top + bottom,
+          child: OverflowBox(
+            alignment: Alignment.center,
+            minWidth: stripWidth,
+            maxWidth: stripWidth,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              // Gölge, 20 px'lik sayfa boşluğuna taşabilsin diye liste
+              // kenarında kırpılmaz.
+              clipBehavior: Clip.none,
+              padding: EdgeInsets.only(
+                top: top,
+                bottom: bottom,
+                left: leftPadding,
+                right: rightPadding,
+              ),
+              itemCount: videos.length,
+              separatorBuilder: (_, _) => SizedBox(width: spacing),
+              itemBuilder: (context, index) =>
+                  _buildStripCard(context, index, accentColor),
+            ),
           ),
         );
       },
     );
   }
-
-  static const double _kStripCardHeight = 150;
-  static const double _kStripCardWidth = 214;
 
   Widget _buildStripCard(BuildContext context, int index, Color accentColor) {
     final video = videos[index];
@@ -423,8 +469,8 @@ class VideoListWidget extends StatelessWidget {
           busy: aiBusy,
           corners: radius,
           child: SizedBox(
-            width: _kStripCardWidth,
-            height: _kStripCardHeight,
+            width: cardWidth,
+            height: cardHeight,
             child: ClipRRect(
               borderRadius: radius,
               child: Stack(
@@ -527,6 +573,102 @@ class VideoListWidget extends StatelessWidget {
     );
   }
 
+  /// Video görünümü seçicisi: liste ya da fotoğraf kartı (şerit) düzeni.
+  Future<void> _showVideoLayoutPicker(BuildContext context) async {
+    final selected = await showMatTransparentSheet<String>(
+      context: context,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final scheme = theme.colorScheme;
+        Widget option(
+          String value,
+          IconData icon,
+          String title,
+          String subtitle,
+        ) {
+          final active = layout == value;
+          return ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            leading: Icon(
+              icon,
+              color: active ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            title: Text(
+              title,
+              style: TextStyle(
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+            subtitle: Text(subtitle),
+            trailing: active
+                ? Icon(Icons.check_circle_rounded, color: scheme.primary)
+                : null,
+            onTap: () => Navigator.of(sheetContext).pop(value),
+          );
+        }
+
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.videocam_outlined,
+                      size: 20,
+                      color: scheme.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Video görünümü',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                option(
+                  'list',
+                  Icons.view_agenda_outlined,
+                  'Liste',
+                  'Videolar alt alta, geniş satırlar',
+                ),
+                option(
+                  'strip',
+                  Icons.view_carousel_outlined,
+                  'Fotoğraf kartı (şerit)',
+                  'Fotoğraflar gibi yan yana kartlar',
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (selected != null && selected != layout) {
+      onLayoutChanged?.call(selected);
+    }
+  }
+
   /// Liste ve şerit düzenlerinde ortak ⋮ menüsü.
   Widget _buildMenu(BuildContext context, int index, {Color? iconColor}) {
     final video = videos[index];
@@ -539,6 +681,8 @@ class VideoListWidget extends StatelessWidget {
       onSelected: (val) {
         if (val == 'play') {
           _openVideoPlayer(context, index);
+        } else if (val == 'appearance') {
+          _showVideoLayoutPicker(context);
         } else if (val == 'open_system') {
           _openInSystemPlayer(context, video);
         } else if (val == 'rename') {
@@ -579,6 +723,17 @@ class VideoListWidget extends StatelessWidget {
             ],
           ),
         ),
+        if (onLayoutChanged != null)
+          const PopupMenuItem(
+            value: 'appearance',
+            child: Row(
+              children: [
+                Icon(Icons.view_carousel_outlined, size: 18),
+                SizedBox(width: 8),
+                Text('Video görünümü'),
+              ],
+            ),
+          ),
         if (!kIsWeb)
           const PopupMenuItem(
             value: 'open_system',

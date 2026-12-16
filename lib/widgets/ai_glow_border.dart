@@ -95,10 +95,20 @@ class _AiGlowBorderState extends State<AiGlowBorder>
         final highlight = Color.lerp(accent, Colors.white, 0.55)!;
         final corners =
             widget.corners ?? BorderRadius.circular(widget.borderRadius);
+        // Işık çizgisi ve arkasındaki bulanık hale çocuğun sınırlarının
+        // dışına taşar (3.4 kat kalınlık + bulanıklık). Katman çocuğun
+        // kutusuna hapsedilirse "duman" kenarda düz kesilir; bu yüzden
+        // boyama alanı bu pay kadar büyütülür ve kırpma kapatılır.
+        final pad = AiGlowGeometry.extent(resolved);
         return Stack(
+          clipBehavior: Clip.none,
           children: [
             widget.child,
-            Positioned.fill(
+            Positioned(
+              left: -pad,
+              top: -pad,
+              right: -pad,
+              bottom: -pad,
               child: IgnorePointer(
                 child: RepaintBoundary(
                   child: AnimatedBuilder(
@@ -107,6 +117,7 @@ class _AiGlowBorderState extends State<AiGlowBorder>
                       painter: _AiGlowPainter(
                         progress: _controller.value,
                         corners: corners,
+                        inset: pad,
                         strokeWidth: resolved.strokeWidth,
                         intensity: resolved.intensity,
                         style: resolved.style,
@@ -125,9 +136,24 @@ class _AiGlowBorderState extends State<AiGlowBorder>
   }
 }
 
+/// Işık katmanının çocuğun kutusunun dışına taştığı mesafe.
+///
+/// Şerit gibi kırpan bir kapsayıcı içinde kullanıldığında, kapsayıcının
+/// bıraktığı nefes payı en az bu kadar olmalıdır; yoksa ışık kenarda düz
+/// kesilir.
+abstract final class AiGlowGeometry {
+  /// Işığın kalınlık ve bulanıklık payı dahil toplam taşma mesafesi.
+  static double extent(AiAnimationSettings settings) =>
+      settings.strokeWidth * 2 + 28;
+}
+
 class _AiGlowPainter extends CustomPainter {
   final double progress;
   final BorderRadius corners;
+
+  /// Tuvalin çocuk kutusundan dışa taşan payı; ışık bu payın ortasındaki
+  /// gerçek çocuk sınırına çizilir.
+  final double inset;
   final double strokeWidth;
   final double intensity;
   final AiAnimationStyle style;
@@ -137,6 +163,7 @@ class _AiGlowPainter extends CustomPainter {
   const _AiGlowPainter({
     required this.progress,
     required this.corners,
+    required this.inset,
     required this.strokeWidth,
     required this.intensity,
     required this.style,
@@ -148,7 +175,8 @@ class _AiGlowPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
 
-    final rect = Offset.zero & size;
+    final rect = (Offset.zero & size).deflate(inset);
+    if (rect.isEmpty) return;
     final borderRect = rect.deflate(strokeWidth / 2);
     if (borderRect.isEmpty) return;
 
@@ -272,6 +300,7 @@ class _AiGlowPainter extends CustomPainter {
   bool shouldRepaint(_AiGlowPainter oldDelegate) =>
       oldDelegate.progress != progress ||
       oldDelegate.corners != corners ||
+      oldDelegate.inset != inset ||
       oldDelegate.strokeWidth != strokeWidth ||
       oldDelegate.intensity != intensity ||
       oldDelegate.style != style ||

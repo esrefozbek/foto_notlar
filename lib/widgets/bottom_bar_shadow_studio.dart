@@ -7,6 +7,7 @@ import '../services/app_background_service.dart';
 import '../services/bottom_bar_shadow_controller.dart';
 import '../services/photo_shadow_controller.dart';
 import 'app_background_image_layer.dart';
+import 'note_file_image.dart';
 import 'word_color_picker_dialog.dart';
 
 /// Alt çubuğun gölgesini uygulayan sarmalayıcı.
@@ -139,18 +140,211 @@ class PhotoShadowFrame extends StatelessWidget {
       listenable: PhotoShadowController.instance,
       builder: (context, _) {
         final resolved = settings ?? PhotoShadowController.instance.settings;
+        // Fotoğraf kartları küçük yüzeylerdir; kayıtlı uç değerler bile
+        // dev bir lekeye dönüşmesin diye ortak sınırlara çekilir.
+        final capped = PhotoShadowLimits.clamp(resolved);
         return AnimatedContainer(
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOut,
           decoration: BoxDecoration(
-            borderRadius: resolved.effectiveBorderRadius,
-            boxShadow: resolved.toBoxShadows(
+            borderRadius: capped.effectiveBorderRadius,
+            boxShadow: capped.toBoxShadows(
               themeColor: theme.colorScheme.primary,
             ),
           ),
-          child: childBuilder(resolved.effectiveBorderRadius),
+          child: childBuilder(capped.effectiveBorderRadius),
         );
       },
+    );
+  }
+}
+
+/// Köşe yuvarlaklığı denetimleri: tek kaydırıcı, "Daire yap" kısayolu ve
+/// istenirse dört köşenin ayrı kaydırıcıları.
+///
+/// Aynı denetimler hem gölge stüdyosunda hem de fotoğraf görünümü sayfasında
+/// kullanılır; böylece davranış ve sınırlar tek yerde kalır. [maxRadius]
+/// fotoğraf kartlarında 256 (kare fotoğrafta tam daire), alt çubukta 40'tır.
+class CornerControls extends StatelessWidget {
+  const CornerControls({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    required this.maxRadius,
+    this.enabled = true,
+  });
+
+  final BottomBarShadowSettings value;
+  final ValueChanged<BottomBarShadowSettings> onChanged;
+  final double maxRadius;
+  final bool enabled;
+
+  /// 40 px üstündeki sınırlar fotoğraf kartlarına aittir; tam daire olabilir.
+  bool get _canBeCircle => maxRadius > 40;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final radius = value.borderRadius.clamp(0.0, maxRadius).toDouble();
+    final atMax = radius >= maxRadius;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _ShadowSlider(
+          label: value.perCorner
+              ? 'Köşe yuvarlaklığı (tümü)'
+              : 'Köşe yuvarlaklığı',
+          valueLabel: _canBeCircle && atMax ? 'Daire' : '${radius.round()} px',
+          value: radius,
+          min: 0,
+          max: maxRadius,
+          divisions: maxRadius.round(),
+          enabled: enabled,
+          onChanged: (next) => onChanged(value.copyWith(borderRadius: next)),
+        ),
+        if (_canBeCircle)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: !enabled || atMax
+                  ? null
+                  : () => onChanged(value.copyWith(borderRadius: maxRadius)),
+              icon: const Icon(Icons.circle_outlined, size: 16),
+              label: const Text('Daire yap'),
+            ),
+          ),
+        // Cam panelin süslemeli kapsayıcısı ListTile'ın mürekkep efektini
+        // gizlemesin diye kendi saydam Material'ı verilir.
+        Material(
+          type: MaterialType.transparency,
+          child: SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: const Text('Her köşe ayrı'),
+            subtitle: Text(
+              value.perCorner
+                  ? 'Dört köşe bağımsız; üstteki kaydırıcı hepsini birden değiştirir.'
+                  : 'Kapalıyken tek kaydırıcı dört köşeyi birlikte ayarlar.',
+            ),
+            value: value.perCorner,
+            onChanged: enabled
+                ? (next) => onChanged(value.copyWith(perCorner: next))
+                : null,
+          ),
+        ),
+        if (value.perCorner)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.7),
+              ),
+            ),
+            child: Column(
+              children: [
+                _CornerSlider(
+                  label: 'Sol üst',
+                  icon: Icons.north_west_rounded,
+                  value: value.cornerTopLeft.clamp(0.0, maxRadius),
+                  max: maxRadius,
+                  onChanged: (next) =>
+                      onChanged(value.copyWith(cornerTopLeft: next)),
+                ),
+                _CornerSlider(
+                  label: 'Sağ üst',
+                  icon: Icons.north_east_rounded,
+                  value: value.cornerTopRight.clamp(0.0, maxRadius),
+                  max: maxRadius,
+                  onChanged: (next) =>
+                      onChanged(value.copyWith(cornerTopRight: next)),
+                ),
+                _CornerSlider(
+                  label: 'Sol alt',
+                  icon: Icons.south_west_rounded,
+                  value: value.cornerBottomLeft.clamp(0.0, maxRadius),
+                  max: maxRadius,
+                  onChanged: (next) =>
+                      onChanged(value.copyWith(cornerBottomLeft: next)),
+                ),
+                _CornerSlider(
+                  label: 'Sağ alt',
+                  icon: Icons.south_east_rounded,
+                  value: value.cornerBottomRight.clamp(0.0, maxRadius),
+                  max: maxRadius,
+                  onChanged: (next) =>
+                      onChanged(value.copyWith(cornerBottomRight: next)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Stüdyo ve görünüm sayfalarındaki bölüm başlığı (Köşe, Gölge, Boyut…).
+class StudioSectionHeader extends StatelessWidget {
+  const StudioSectionHeader({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(0, 6, 0, 8),
+      child: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: scheme.primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 17, color: scheme.primary),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.2,
+                  ),
+                ),
+                if (subtitle != null)
+                  Text(
+                    subtitle!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
     );
   }
 }
@@ -169,11 +363,15 @@ Future<BottomBarShadowSettings?> showShadowStudio(
   BuildContext context, {
   required ShadowStudioTarget target,
   BottomBarShadowSettings? initialSettings,
+  List<String> sampleImagePaths = const [],
 }) {
   return Navigator.of(context).push<BottomBarShadowSettings>(
     MaterialPageRoute(
-      builder: (_) =>
-          ShadowStudioPage(target: target, initialSettings: initialSettings),
+      builder: (_) => ShadowStudioPage(
+        target: target,
+        initialSettings: initialSettings,
+        sampleImagePaths: sampleImagePaths,
+      ),
     ),
   );
 }
@@ -196,10 +394,16 @@ class ShadowStudioPage extends StatefulWidget {
     super.key,
     this.target = ShadowStudioTarget.bottomBar,
     this.initialSettings,
+    this.sampleImagePaths = const [],
   });
 
   final ShadowStudioTarget target;
   final BottomBarShadowSettings? initialSettings;
+
+  /// Fotoğraf hedefindeki canlı önizlemede gösterilecek not fotoğrafları.
+  /// İlk fotoğraf açılışta görünür; birden fazlaysa yatay kaydırmayla
+  /// diğerlerine geçilir.
+  final List<String> sampleImagePaths;
 
   @override
   State<ShadowStudioPage> createState() => _ShadowStudioPageState();
@@ -207,6 +411,9 @@ class ShadowStudioPage extends StatefulWidget {
 
 class _ShadowStudioPageState extends State<ShadowStudioPage> {
   late BottomBarShadowSettings _draft;
+  late final List<String> _sampleImages;
+  final PageController _previewController = PageController();
+  int _previewPage = 0;
   String? _backgroundPath = AppBackgroundService.cachedHomePath;
   BackgroundDisplaySettings _backgroundSettings =
       AppBackgroundService.cachedHomeDisplaySettings ??
@@ -222,8 +429,25 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
   @override
   void initState() {
     super.initState();
-    _draft = widget.initialSettings ?? _store.settings;
+    _draft = _clampForTarget(widget.initialSettings ?? _store.settings);
+    _sampleImages = widget.sampleImagePaths
+        .where((path) => path.isNotEmpty)
+        .toList(growable: false);
     _loadBackground();
+  }
+
+  @override
+  void dispose() {
+    _previewController.dispose();
+    super.dispose();
+  }
+
+  /// Fotoğraf hedefinde gölge değerleri çubuktaki kadar büyütülemez;
+  /// küçük kartlarda devasa bir leke oluşturur. Kayıtlı uç değerler de
+  /// açılışta bu sınırlara çekilir.
+  BottomBarShadowSettings _clampForTarget(BottomBarShadowSettings value) {
+    if (_isBar) return value;
+    return PhotoShadowLimits.clamp(value);
   }
 
   Future<void> _loadBackground() async {
@@ -267,7 +491,10 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
   /// Hazır stili uygularken çubuk geometrisini (yükseklik, yarıçap, alttan
   /// boşluk, ayrı köşeler) korur; stil yalnızca gölge özelliklerini değiştirir.
   void _applyPreset(BottomBarShadowSettings preset) {
-    setState(() => _draft = _draft.withShadowOf(preset));
+    setState(() {
+      final next = _draft.withShadowOf(preset);
+      _draft = _isBar ? next : PhotoShadowLimits.clamp(next);
+    });
   }
 
   @override
@@ -291,7 +518,13 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
             backgroundColor: _backgroundPath == null
                 ? null
                 : Colors.transparent,
-            title: Text(_isBar ? 'Alt çubuk gölgesi' : 'Fotoğraf gölgesi'),
+            title: Text(
+              _isBar
+                  ? 'Alt çubuk gölgesi ve köşeleri'
+                  : 'Fotoğraf köşesi ve gölgesi',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             actions: [
               TextButton.icon(
                 onPressed: () => setState(
@@ -476,68 +709,112 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
   }
 
   /// Fotoğraf hedefinde gölgenin kartın arkasında nasıl durduğunu gösterir.
+  ///
+  /// Örnek görsel sabit bir "sahne" içinde çizilir; gölge payı sahnenin
+  /// içinde kalır. Sahne, dar ekranda taşmasın diye bütünüyle ölçeklenir;
+  /// böylece gölge oranı korunur ve kenarlar düz kesilmez.
   Widget _buildPhotoPreview(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 32, 20, 16),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final size = math
-              .min(
-                math.min(
-                  constraints.maxWidth * 0.5,
-                  constraints.maxHeight * 0.68,
-                ),
-                190.0,
-              )
-              .clamp(90.0, 190.0)
-              .toDouble();
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOut,
-                  width: size,
-                  height: size,
-                  decoration: BoxDecoration(
-                    borderRadius: _draft.effectiveBorderRadius,
-                    boxShadow: _draft.toBoxShadows(themeColor: scheme.primary),
-                    gradient: LinearGradient(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const photoSize = 180.0;
+        const margin = 8.0;
+        final top = PhotoShadowLimits.topExtent(_draft) + margin;
+        final bottom = PhotoShadowLimits.bottomExtent(_draft) + margin;
+        final horizontal =
+            PhotoShadowLimits.horizontalAllowance(_draft) + margin;
+
+        Widget card(String? imagePath) {
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+            width: photoSize,
+            height: photoSize,
+            decoration: BoxDecoration(
+              borderRadius: _draft.effectiveBorderRadius,
+              boxShadow: _draft.toBoxShadows(themeColor: scheme.primary),
+              gradient: imagePath == null
+                  ? LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                       colors: [
                         scheme.primary.withValues(alpha: 0.62),
                         scheme.tertiary.withValues(alpha: 0.48),
                       ],
-                    ),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: _draft.effectiveBorderRadius,
-                    child: Icon(
+                    )
+                  : null,
+            ),
+            child: ClipRRect(
+              borderRadius: _draft.effectiveBorderRadius,
+              child: imagePath == null
+                  ? Icon(
                       Icons.photo_outlined,
-                      size: size * 0.32,
+                      size: photoSize * 0.32,
                       color: Colors.white.withValues(alpha: 0.92),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'Örnek görsel • gölge px olarak birebir',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
+                    )
+                  : NoteFileImage(path: imagePath, fit: BoxFit.cover),
             ),
           );
-        },
-      ),
+        }
+
+        Widget page(String? imagePath) {
+          return Padding(
+            padding: EdgeInsets.only(
+              left: horizontal,
+              right: horizontal,
+              top: top,
+              bottom: bottom,
+            ),
+            child: card(imagePath),
+          );
+        }
+
+        final hasImages = _sampleImages.isNotEmpty;
+        final multiple = _sampleImages.length > 1;
+        final Widget stage;
+        if (!multiple) {
+          stage = page(hasImages ? _sampleImages.first : null);
+        } else {
+          stage = PageView.builder(
+            controller: _previewController,
+            itemCount: _sampleImages.length,
+            onPageChanged: (index) => setState(() => _previewPage = index),
+            itemBuilder: (context, index) => page(_sampleImages[index]),
+          );
+        }
+
+        final label = multiple
+            ? 'Canlı önizleme • ${_previewPage + 1}/${_sampleImages.length} '
+                  '• kaydırarak diğer fotoğraf'
+            : 'Canlı önizleme • gölge oranı birebir';
+
+        return Column(
+          children: [
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.center,
+                child: SizedBox(
+                  width: photoSize + horizontal * 2,
+                  height: photoSize + top + bottom,
+                  child: stage,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -549,245 +826,218 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
         ? scheme.primary
         : Color(_draft.colorValue!);
 
+    final maxCorner = _isBar ? 40.0 : PhotoShadowLimits.maxRadius;
+
+    // ── Köşe bölümü ────────────────────────────────────────────────────────
+    final cornerSection = <Widget>[
+      StudioSectionHeader(
+        icon: Icons.rounded_corner_rounded,
+        title: 'Köşe',
+        subtitle: _isBar
+            ? 'Alt çubuğun köşe yuvarlaklığı'
+            : 'Fotoğrafın köşeleri; kare fotoğrafta 256 px tam dairedir',
+      ),
+      CornerControls(
+        value: _draft,
+        maxRadius: maxCorner,
+        onChanged: (next) => setState(() => _draft = next),
+      ),
+    ];
+
+    // ── Gölge bölümü ───────────────────────────────────────────────────────
+    final shadowSection = <Widget>[
+      StudioSectionHeader(
+        icon: Icons.blur_on_rounded,
+        title: 'Gölge',
+        subtitle: _isBar
+            ? 'Alt çubuğun arkasındaki gölge'
+            : 'Fotoğrafların arkasındaki gölge; tüm notlarda geçerli',
+      ),
+      Text(
+        'Hazır stiller',
+        style: theme.textTheme.titleSmall?.copyWith(
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final preset in BottomBarShadowSettings.presets)
+            ChoiceChip(
+              label: Text(preset.label),
+              selected: _draft.hasSameShadow(preset.settings),
+              onSelected: (_) => _applyPreset(preset.settings),
+            ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      if (!_isBar)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() {
+                // Yalnızca gölge özellikleri kopyalanır; fotoğrafın köşe
+                // yarıçapı ve çubuk geometrisi olduğu gibi kalır.
+                _draft = _draft.withShadowOf(
+                  BottomBarShadowController.instance.settings,
+                );
+              }),
+              icon: const Icon(Icons.content_copy_rounded, size: 18),
+              label: const Text('Alt çubuğun gölgesini kopyala'),
+            ),
+          ),
+        ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Gölgeyi göster'),
+        subtitle: Text(
+          _isBar
+              ? 'Kapalıyken alt çubuk zemine yapışık görünür'
+              : 'Kapalıyken fotoğraflar düz durur',
+        ),
+        value: _draft.enabled,
+        onChanged: (value) =>
+            setState(() => _draft = _draft.copyWith(enabled: value)),
+      ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: effectiveColor,
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+        ),
+        title: const Text('Gölge rengi'),
+        subtitle: Text(
+          _draft.colorValue == null
+              ? 'Otomatik (tema rengi)'
+              : '#${_draft.colorValue!.toRadixString(16).toUpperCase().padLeft(8, '0')}',
+        ),
+        trailing: const Icon(Icons.palette_outlined),
+        onTap: _pickShadowColor,
+      ),
+      const Divider(height: 24),
+      _ShadowSlider(
+        label: 'Opaklık',
+        valueLabel: '${(_draft.opacity * 100).round()}%',
+        value: _draft.opacity,
+        min: 0,
+        max: _isBar ? 0.8 : PhotoShadowLimits.maxOpacity,
+        divisions: _isBar ? 32 : 20,
+        enabled: _draft.enabled,
+        onChanged: (value) =>
+            setState(() => _draft = _draft.copyWith(opacity: value)),
+      ),
+      _ShadowSlider(
+        label: 'Bulanıklık',
+        valueLabel: '${_draft.blurRadius.round()} px',
+        value: _draft.blurRadius,
+        min: 0,
+        max: _isBar ? 64 : PhotoShadowLimits.maxBlur,
+        divisions: _isBar ? 64 : 40,
+        enabled: _draft.enabled,
+        onChanged: (value) =>
+            setState(() => _draft = _draft.copyWith(blurRadius: value)),
+      ),
+      _ShadowSlider(
+        label: 'Yayılma',
+        valueLabel: '${_draft.spreadRadius.round()} px',
+        value: _draft.spreadRadius,
+        min: PhotoShadowLimits.minSpread,
+        max: _isBar ? 20 : PhotoShadowLimits.maxSpread,
+        divisions: _isBar ? 40 : 32,
+        enabled: _draft.enabled,
+        onChanged: (value) =>
+            setState(() => _draft = _draft.copyWith(spreadRadius: value)),
+      ),
+      _ShadowSlider(
+        label: 'Dikey kayma',
+        valueLabel: '${_draft.offsetY.round()} px',
+        value: _draft.offsetY,
+        min: _isBar ? -64 : -PhotoShadowLimits.maxOffsetY,
+        max: _isBar ? 64 : PhotoShadowLimits.maxOffsetY,
+        divisions: _isBar ? 128 : 64,
+        enabled: _draft.enabled,
+        onChanged: (value) =>
+            setState(() => _draft = _draft.copyWith(offsetY: value)),
+      ),
+      _ShadowSlider(
+        label: 'Yatay kayma',
+        valueLabel: '${_draft.offsetX.round()} px',
+        value: _draft.offsetX,
+        min: _isBar ? -24 : -PhotoShadowLimits.maxOffsetX,
+        max: _isBar ? 24 : PhotoShadowLimits.maxOffsetX,
+        divisions: 48,
+        enabled: _draft.enabled,
+        onChanged: (value) =>
+            setState(() => _draft = _draft.copyWith(offsetX: value)),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        _isBar
+            ? 'Gölge iki katmanlı üretilir: çubuğu zeminden ayıran ana katman '
+                  've kenarları yumuşatan geniş ortam katmanı.'
+            : 'Gölge değerleri piksel cinsindendir; küçük görsellerde daha '
+                  'baskın görünür. Üst sınırlar gölgenin kart alanına sığması '
+                  'için düşürülür. Bu ayar tüm notlardaki fotoğraflara '
+                  'uygulanır.',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+    ];
+
+    // ── Çubuk bölümü (yalnızca alt çubuk) ──────────────────────────────────
+    final barSection = <Widget>[
+      const StudioSectionHeader(
+        icon: Icons.horizontal_rule_rounded,
+        title: 'Çubuk',
+        subtitle: 'Yükseklik ve ekran kenarına uzaklık',
+      ),
+      _ShadowSlider(
+        label: 'Alt çubuk yüksekliği',
+        valueLabel: '${_draft.barHeight.round()} px',
+        value: _draft.barHeight,
+        min: 52,
+        max: 88,
+        divisions: 36,
+        onChanged: (value) =>
+            setState(() => _draft = _draft.copyWith(barHeight: value)),
+      ),
+      _ShadowSlider(
+        label: 'Ekran altından boşluk',
+        valueLabel: '${_draft.bottomMargin.round()} px',
+        value: _draft.bottomMargin,
+        min: 0,
+        max: 64,
+        divisions: 64,
+        onChanged: (value) =>
+            setState(() => _draft = _draft.copyWith(bottomMargin: value)),
+      ),
+    ];
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        Text(
-          'Hazır stiller',
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final preset in BottomBarShadowSettings.presets)
-              ChoiceChip(
-                label: Text(preset.label),
-                selected: _draft.hasSameShadow(preset.settings),
-                onSelected: (_) => _applyPreset(preset.settings),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        if (!_isBar)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () => setState(() {
-                  // Yalnızca gölge özellikleri kopyalanır; fotoğrafın köşe
-                  // yarıçapı ve çubuk geometrisi olduğu gibi kalır.
-                  _draft = _draft.withShadowOf(
-                    BottomBarShadowController.instance.settings,
-                  );
-                }),
-                icon: const Icon(Icons.content_copy_rounded, size: 18),
-                label: const Text('Alt çubuğun gölgesini kopyala'),
-              ),
-            ),
-          ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Gölgeyi göster'),
-          subtitle: Text(
-            _isBar
-                ? 'Kapalıyken alt çubuk zemine yapışık görünür'
-                : 'Kapalıyken fotoğraflar düz durur',
-          ),
-          value: _draft.enabled,
-          onChanged: (value) =>
-              setState(() => _draft = _draft.copyWith(enabled: value)),
-        ),
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: effectiveColor,
-              border: Border.all(color: scheme.outlineVariant),
-            ),
-          ),
-          title: const Text('Gölge rengi'),
-          subtitle: Text(
-            _draft.colorValue == null
-                ? 'Otomatik (tema rengi)'
-                : '#${_draft.colorValue!.toRadixString(16).toUpperCase().padLeft(8, '0')}',
-          ),
-          trailing: const Icon(Icons.palette_outlined),
-          onTap: _pickShadowColor,
-        ),
-        const Divider(height: 24),
-        _ShadowSlider(
-          label: 'Opaklık',
-          valueLabel: '${(_draft.opacity * 100).round()}%',
-          value: _draft.opacity,
-          min: 0,
-          max: 0.8,
-          divisions: 32,
-          enabled: _draft.enabled,
-          onChanged: (value) =>
-              setState(() => _draft = _draft.copyWith(opacity: value)),
-        ),
-        _ShadowSlider(
-          label: 'Bulanıklık',
-          valueLabel: '${_draft.blurRadius.round()} px',
-          value: _draft.blurRadius,
-          min: 0,
-          max: 64,
-          divisions: 64,
-          enabled: _draft.enabled,
-          onChanged: (value) =>
-              setState(() => _draft = _draft.copyWith(blurRadius: value)),
-        ),
-        _ShadowSlider(
-          label: 'Yayılma',
-          valueLabel: '${_draft.spreadRadius.round()} px',
-          value: _draft.spreadRadius,
-          min: -20,
-          max: 20,
-          divisions: 40,
-          enabled: _draft.enabled,
-          onChanged: (value) =>
-              setState(() => _draft = _draft.copyWith(spreadRadius: value)),
-        ),
-        if (_isBar)
-          _ShadowSlider(
-            label: 'Alt çubuk yüksekliği',
-            valueLabel: '${_draft.barHeight.round()} px',
-            value: _draft.barHeight,
-            min: 52,
-            max: 88,
-            divisions: 36,
-            onChanged: (value) =>
-                setState(() => _draft = _draft.copyWith(barHeight: value)),
-          ),
-        _ShadowSlider(
-          label: _draft.perCorner
-              ? 'Köşe yuvarlaklığı (tümü)'
-              : 'Köşe yuvarlaklığı',
-          valueLabel: '${_draft.borderRadius.round()} px',
-          value: _draft.borderRadius,
-          min: 0,
-          max: _isBar ? 40 : 32,
-          divisions: _isBar ? 40 : 32,
-          onChanged: (value) =>
-              setState(() => _draft = _draft.copyWith(borderRadius: value)),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: const Text('Her köşe ayrı'),
-          subtitle: Text(
-            _draft.perCorner
-                ? 'Dört köşe bağımsız; üstteki kaydırıcı hepsini birden değiştirir.'
-                : 'Kapalıyken tek kaydırıcı dört köşeyi birlikte ayarlar.',
-          ),
-          value: _draft.perCorner,
-          onChanged: (value) =>
-              setState(() => _draft = _draft.copyWith(perCorner: value)),
-        ),
-        if (_draft.perCorner)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.7),
-              ),
-            ),
-            child: Column(
-              children: [
-                _CornerSlider(
-                  label: 'Sol üst',
-                  icon: Icons.north_west_rounded,
-                  value: _draft.cornerTopLeft,
-                  max: _isBar ? 40 : 32,
-                  onChanged: (value) => setState(
-                    () => _draft = _draft.copyWith(cornerTopLeft: value),
-                  ),
-                ),
-                _CornerSlider(
-                  label: 'Sağ üst',
-                  icon: Icons.north_east_rounded,
-                  value: _draft.cornerTopRight,
-                  max: _isBar ? 40 : 32,
-                  onChanged: (value) => setState(
-                    () => _draft = _draft.copyWith(cornerTopRight: value),
-                  ),
-                ),
-                _CornerSlider(
-                  label: 'Sol alt',
-                  icon: Icons.south_west_rounded,
-                  value: _draft.cornerBottomLeft,
-                  max: _isBar ? 40 : 32,
-                  onChanged: (value) => setState(
-                    () => _draft = _draft.copyWith(cornerBottomLeft: value),
-                  ),
-                ),
-                _CornerSlider(
-                  label: 'Sağ alt',
-                  icon: Icons.south_east_rounded,
-                  value: _draft.cornerBottomRight,
-                  max: _isBar ? 40 : 32,
-                  onChanged: (value) => setState(
-                    () => _draft = _draft.copyWith(cornerBottomRight: value),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        if (_isBar)
-          _ShadowSlider(
-            label: 'Ekran altından boşluk',
-            valueLabel: '${_draft.bottomMargin.round()} px',
-            value: _draft.bottomMargin,
-            min: 0,
-            max: 64,
-            divisions: 64,
-            onChanged: (value) =>
-                setState(() => _draft = _draft.copyWith(bottomMargin: value)),
-          ),
-        _ShadowSlider(
-          label: 'Dikey kayma',
-          valueLabel: '${_draft.offsetY.round()} px',
-          value: _draft.offsetY,
-          min: -64,
-          max: 64,
-          divisions: 128,
-          enabled: _draft.enabled,
-          onChanged: (value) =>
-              setState(() => _draft = _draft.copyWith(offsetY: value)),
-        ),
-        _ShadowSlider(
-          label: 'Yatay kayma',
-          valueLabel: '${_draft.offsetX.round()} px',
-          value: _draft.offsetX,
-          min: -24,
-          max: 24,
-          divisions: 48,
-          enabled: _draft.enabled,
-          onChanged: (value) =>
-              setState(() => _draft = _draft.copyWith(offsetX: value)),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          _isBar
-              ? 'Gölge iki katmanlı üretilir: çubuğu zeminden ayıran ana katman '
-                    've kenarları yumuşatan geniş ortam katmanı.'
-              : 'Gölge değerleri piksel cinsindendir; küçük görsellerde daha '
-                    'baskın görünür. Bu ayar tüm notlardaki fotoğraflara uygulanır.',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
+        if (_isBar) ...[
+          ...shadowSection,
+          const Divider(height: 30),
+          ...barSection,
+          const Divider(height: 30),
+          ...cornerSection,
+        ] else ...[
+          // Fotoğraf: Boyut → Köşe → Gölge sırasıyla tek yerde toplanır.
+          ...cornerSection,
+          const Divider(height: 30),
+          ...shadowSection,
+        ],
       ],
     );
   }
