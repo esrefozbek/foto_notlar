@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/app_background_service.dart';
 import '../services/bottom_bar_shadow_controller.dart';
+import '../services/media_list_card_shadow_controller.dart';
 import '../services/photo_shadow_controller.dart';
 import 'app_background_image_layer.dart';
 import 'note_file_image.dart';
@@ -124,22 +125,35 @@ class PhotoShadowFrame extends StatelessWidget {
     super.key,
     required this.childBuilder,
     this.settings,
+    this.isVideo = false,
+    this.controller,
   });
 
   /// İçerik, gölgeyle birebir aynı köşeleri kullanabilsin diye
   /// [BorderRadius] alır (köşeler ayrı ayarlanabiliyor).
   final Widget Function(BorderRadius radius) childBuilder;
 
-  /// Verilmezse fotoğraflar için kaydedilmiş ayar kullanılır.
+  /// Verilmezse [controller] (ya da türüne göre fotoğraf/video denetleyicisi)
+  /// kullanılır.
   final BottomBarShadowSettings? settings;
+  final bool isVideo;
+
+  /// Gölge ayarını dinlenecek özel depo; liste kartı gibi bağımsız
+  /// yüzeyler kendi denetleyicilerini verir.
+  final ShadowSettingsStore? controller;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final resolvedController =
+        controller ??
+        (isVideo
+            ? VideoShadowController.instance
+            : PhotoShadowController.instance);
     return ListenableBuilder(
-      listenable: PhotoShadowController.instance,
+      listenable: resolvedController,
       builder: (context, _) {
-        final resolved = settings ?? PhotoShadowController.instance.settings;
+        final resolved = settings ?? resolvedController.settings;
         // Fotoğraf kartları küçük yüzeylerdir; kayıtlı uç değerler bile
         // dev bir lekeye dönüşmesin diye ortak sınırlara çekilir.
         final capped = PhotoShadowLimits.clamp(resolved);
@@ -356,6 +370,15 @@ enum ShadowStudioTarget {
 
   /// Not içindeki fotoğraf kartları (yalnızca gölge ve köşe).
   photoCard,
+
+  /// Not içindeki video kartları (yalnızca gölge ve köşe).
+  videoCard,
+
+  /// Liste düzenindeki fotoğraf satırları (kart düzeninden bağımsız).
+  photoListCard,
+
+  /// Liste düzenindeki video satırları (kart düzeninden bağımsız).
+  videoListCard,
 }
 
 /// Gölge stüdyosu sayfasını açar.
@@ -364,6 +387,8 @@ Future<BottomBarShadowSettings?> showShadowStudio(
   required ShadowStudioTarget target,
   BottomBarShadowSettings? initialSettings,
   List<String> sampleImagePaths = const [],
+  bool persistOnSave = true,
+  String? titleOverride,
 }) {
   return Navigator.of(context).push<BottomBarShadowSettings>(
     MaterialPageRoute(
@@ -371,6 +396,8 @@ Future<BottomBarShadowSettings?> showShadowStudio(
         target: target,
         initialSettings: initialSettings,
         sampleImagePaths: sampleImagePaths,
+        persistOnSave: persistOnSave,
+        titleOverride: titleOverride,
       ),
     ),
   );
@@ -395,10 +422,20 @@ class ShadowStudioPage extends StatefulWidget {
     this.target = ShadowStudioTarget.bottomBar,
     this.initialSettings,
     this.sampleImagePaths = const [],
+    this.persistOnSave = true,
+    this.titleOverride,
   });
 
   final ShadowStudioTarget target;
   final BottomBarShadowSettings? initialSettings;
+
+  /// false ise "Kaydet ve uygula" denetleyiciye yazmaz; sonucu yalnızca
+  /// çağıran sayfaya döndürür. Fotoğraf görünümü sayfası gibi taslağı
+  /// kendi "Uygula" düğmesiyle kaydeden yerler için kullanılır.
+  final bool persistOnSave;
+
+  /// Başlık, hedefin varsayılan adını geçersiz kılmak için (ör. "Tümü").
+  final String? titleOverride;
 
   /// Fotoğraf hedefindeki canlı önizlemede gösterilecek not fotoğrafları.
   /// İlk fotoğraf açılışta görünür; birden fazlaysa yatay kaydırmayla
@@ -421,10 +458,19 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
   bool _saving = false;
 
   bool get _isBar => widget.target == ShadowStudioTarget.bottomBar;
+  bool get _isVideoCard => widget.target == ShadowStudioTarget.videoCard;
+  bool get _isVideoListCard =>
+      widget.target == ShadowStudioTarget.videoListCard;
+  bool get _isListCard =>
+      widget.target == ShadowStudioTarget.photoListCard || _isVideoListCard;
 
-  ShadowSettingsStore get _store => _isBar
-      ? BottomBarShadowController.instance
-      : PhotoShadowController.instance;
+  ShadowSettingsStore get _store => switch (widget.target) {
+    ShadowStudioTarget.bottomBar => BottomBarShadowController.instance,
+    ShadowStudioTarget.photoCard => PhotoShadowController.instance,
+    ShadowStudioTarget.videoCard => VideoShadowController.instance,
+    ShadowStudioTarget.photoListCard => PhotoListCardShadowController.instance,
+    ShadowStudioTarget.videoListCard => VideoListCardShadowController.instance,
+  };
 
   @override
   void initState() {
@@ -483,8 +529,10 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
   Future<void> _save() async {
     if (_saving) return;
     setState(() => _saving = true);
-    await _store.save(_draft);
-    if (!mounted) return;
+    if (widget.persistOnSave) {
+      await _store.save(_draft);
+      if (!mounted) return;
+    }
     Navigator.of(context).pop(_draft);
   }
 
@@ -519,9 +567,16 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
                 ? null
                 : Colors.transparent,
             title: Text(
-              _isBar
-                  ? 'Alt çubuk gölgesi ve köşeleri'
-                  : 'Fotoğraf köşesi ve gölgesi',
+              widget.titleOverride ??
+                  (_isBar
+                      ? 'Alt çubuk gölgesi ve köşeleri'
+                      : widget.target == ShadowStudioTarget.videoCard
+                      ? 'Video köşesi ve gölgesi'
+                      : widget.target == ShadowStudioTarget.photoListCard
+                      ? 'Fotoğraf liste kartı köşesi ve gölgesi'
+                      : widget.target == ShadowStudioTarget.videoListCard
+                      ? 'Video liste kartı köşesi ve gölgesi'
+                      : 'Fotoğraf köşesi ve gölgesi'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -613,7 +668,9 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.check_rounded),
-                    label: const Text('Kaydet ve uygula'),
+                    label: Text(
+                      widget.persistOnSave ? 'Kaydet ve uygula' : 'Tamam',
+                    ),
                   ),
                 ),
               ],
@@ -682,6 +739,8 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
                 },
               ),
             )
+          else if (_isListCard)
+            _buildListCardPreview(context)
           else
             _buildPhotoPreview(context),
           Positioned(
@@ -818,6 +877,122 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
     );
   }
 
+  /// Liste düzenindeki dikdörtgen satır kartını gösterir; köşe ve gölge
+  /// doğrudan bu dikdörtgene uygulanır (kart düzeninden bağımsız).
+  Widget _buildListCardPreview(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final shadow = PhotoShadowLimits.clamp(_draft);
+    const cardWidth = 300.0;
+    const cardHeight = 88.0;
+    const margin = 12.0;
+    final top = PhotoShadowLimits.topAllowance(shadow) + margin;
+    final bottom = PhotoShadowLimits.bottomAllowance(shadow) + margin;
+    final horizontal = PhotoShadowLimits.horizontalAllowance(shadow) + margin;
+    final imagePath = _sampleImages.isEmpty ? null : _sampleImages.first;
+    final card = AnimatedContainer(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOut,
+      width: cardWidth,
+      height: cardHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: scheme.surface.withValues(alpha: 0.86),
+        borderRadius: shadow.effectiveBorderRadius,
+        boxShadow: shadow.toBoxShadows(themeColor: scheme.primary),
+      ),
+      child: Row(
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: SizedBox(
+              width: 64,
+              height: 64,
+              child: imagePath == null
+                  ? ColoredBox(
+                      color: scheme.primary.withValues(alpha: 0.28),
+                      child: Icon(
+                        Icons.photo_outlined,
+                        size: 26,
+                        color: scheme.primary,
+                      ),
+                    )
+                  : NoteFileImage(path: imagePath, fit: BoxFit.cover),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _isVideoListCard ? 'Video adı' : 'Fotoğraf adı',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _isVideoListCard ? 'MP4 / VİDEO' : 'Fotoğraf metni',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(Icons.more_vert, size: 18, color: scheme.onSurface),
+        ],
+      ),
+    );
+
+    return Column(
+      children: [
+        Expanded(
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: SizedBox(
+                width: cardWidth + horizontal * 2,
+                height: cardHeight + top + bottom,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: horizontal,
+                    right: horizontal,
+                    top: top,
+                    bottom: bottom,
+                  ),
+                  child: card,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _isVideoListCard
+              ? 'Canlı önizleme • video liste dikdörtgeni gölgesi birebir'
+              : 'Canlı önizleme • fotoğraf liste dikdörtgeni gölgesi birebir',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+
   // ── Ayarlar ──────────────────────────────────────────────────────────────
   Widget _buildControls(BuildContext context) {
     final theme = Theme.of(context);
@@ -835,6 +1010,10 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
         title: 'Köşe',
         subtitle: _isBar
             ? 'Alt çubuğun köşe yuvarlaklığı'
+            : _isListCard
+            ? 'Liste satırı dikdörtgeninin köşeleri; kart köşesinden bağımsız'
+            : _isVideoCard
+            ? 'Videonun köşeleri; kare kartta 256 px tam dairedir'
             : 'Fotoğrafın köşeleri; kare fotoğrafta 256 px tam dairedir',
       ),
       CornerControls(
@@ -851,6 +1030,10 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
         title: 'Gölge',
         subtitle: _isBar
             ? 'Alt çubuğun arkasındaki gölge'
+            : _isListCard
+            ? 'Liste satırı dikdörtgeninin gölgesi; kart gölgesinden bağımsız'
+            : _isVideoCard
+            ? 'Videoların arkasındaki gölge; tüm notlarda geçerli'
             : 'Fotoğrafların arkasındaki gölge; tüm notlarda geçerli',
       ),
       Text(
@@ -897,6 +1080,10 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
         subtitle: Text(
           _isBar
               ? 'Kapalıyken alt çubuk zemine yapışık görünür'
+              : _isListCard
+              ? 'Kapalıyken liste dikdörtgenleri düz durur'
+              : _isVideoCard
+              ? 'Kapalıyken videolar düz durur'
               : 'Kapalıyken fotoğraflar düz durur',
         ),
         value: _draft.enabled,
@@ -986,8 +1173,8 @@ class _ShadowStudioPageState extends State<ShadowStudioPage> {
                   've kenarları yumuşatan geniş ortam katmanı.'
             : 'Gölge değerleri piksel cinsindendir; küçük görsellerde daha '
                   'baskın görünür. Üst sınırlar gölgenin kart alanına sığması '
-                  'için düşürülür. Bu ayar tüm notlardaki fotoğraflara '
-                  'uygulanır.',
+                  'için düşürülür. Bu ayar tüm notlardaki '
+                  '${_isListCard ? (_isVideoListCard ? 'video liste kartlarına' : 'fotoğraf liste kartlarına') : (_isVideoCard ? 'videolara' : 'fotoğraflara')} uygulanır.',
         style: theme.textTheme.bodySmall?.copyWith(
           color: scheme.onSurfaceVariant,
         ),

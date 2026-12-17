@@ -11,6 +11,7 @@ Future<void> showAiItemAnalysisDialog(
   AiItemAnalysis analysis, {
   Future<void> Function()? onReanalyze,
   Future<void> Function()? onDelete,
+  Future<void> Function()? onChat,
 }) {
   final engineLabel = [
     analysis.engine.toUpperCase(),
@@ -179,12 +180,27 @@ Future<void> showAiItemAnalysisDialog(
                 // ── Alt eylem ──────────────────────────────────────────
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(dialogContext),
-                      child: const Text('Kapat'),
-                    ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (onChat != null)
+                        FilledButton.tonalIcon(
+                          onPressed: () async {
+                            await onChat();
+                          },
+                          icon: const Icon(Icons.chat_bubble_outline_rounded),
+                          label: Text(
+                            analysis.chatMessages.isEmpty
+                                ? "AI'ya soru sor"
+                                : 'Sohbete devam (${analysis.chatMessages.length ~/ 2})',
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: const Text('Kapat'),
+                      ),
+                    ],
                   ),
                 ),
               ],

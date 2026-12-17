@@ -51,14 +51,25 @@ void main() {
               itemName: 'günbatımı.jpg',
             ),
           ],
+          chatMessages: [
+            AiAnalysisChatMessage(
+              role: 'user',
+              text: 'Bu görsel hangi mevsimi gösteriyor?',
+              createdAt: analyzedAt,
+            ),
+            AiAnalysisChatMessage(
+              role: 'assistant',
+              text: 'Sahildeki gün batımına göre yaz mevsimi olabilir.',
+              createdAt: analyzedAt.add(const Duration(seconds: 2)),
+            ),
+          ],
         ),
       },
     );
 
     final restored = Note.fromJson(note.toJson());
-    final analysis = restored.aiItemAnalyses[
-      aiItemAnalysisKey('group', 'group-1')
-    ];
+    final analysis =
+        restored.aiItemAnalyses[aiItemAnalysisKey('group', 'group-1')];
 
     expect(analysis, isNotNull);
     expect(analysis!.itemType, 'group');
@@ -75,6 +86,17 @@ void main() {
     expect(analysis.engineModel, 'gemini-flash');
     expect(analysis.previewPath, '/media/photo-preview.jpg');
     expect(analysis.analyzedAt, analyzedAt);
+    expect(analysis.chatMessages, hasLength(2));
+    expect(analysis.chatMessages.first.role, 'user');
+    expect(
+      analysis.chatMessages.first.text,
+      'Bu görsel hangi mevsimi gösteriyor?',
+    );
+    expect(analysis.chatMessages.last.role, 'assistant');
+    expect(
+      analysis.chatMessages.last.createdAt,
+      analyzedAt.add(const Duration(seconds: 2)),
+    );
     expect(restored.imageDisplayNames['/media/photo.jpg'], 'Sahil fotoğrafı');
     expect(restored.backgroundImageDisplaySettings, {
       'opacity': 0.42,

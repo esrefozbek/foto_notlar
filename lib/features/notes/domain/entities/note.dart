@@ -381,6 +381,33 @@ class AiItemReference {
   );
 }
 
+class AiAnalysisChatMessage {
+  const AiAnalysisChatMessage({
+    required this.role,
+    required this.text,
+    required this.createdAt,
+  });
+
+  final String role;
+  final String text;
+  final DateTime createdAt;
+
+  Map<String, dynamic> toMap() => {
+    'role': role,
+    'text': text,
+    'createdAt': createdAt.toIso8601String(),
+  };
+
+  factory AiAnalysisChatMessage.fromMap(Map<String, dynamic> map) =>
+      AiAnalysisChatMessage(
+        role: (map['role'] as String?) == 'assistant' ? 'assistant' : 'user',
+        text: map['text'] as String? ?? '',
+        createdAt:
+            DateTime.tryParse(map['createdAt'] as String? ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0),
+      );
+}
+
 class AiItemAnalysis {
   const AiItemAnalysis({
     required this.itemType,
@@ -393,6 +420,7 @@ class AiItemAnalysis {
     this.previewPath,
     required this.analyzedAt,
     this.members = const [],
+    this.chatMessages = const [],
   });
 
   final String itemType;
@@ -405,6 +433,7 @@ class AiItemAnalysis {
   final String? previewPath;
   final DateTime analyzedAt;
   final List<AiItemReference> members;
+  final List<AiAnalysisChatMessage> chatMessages;
 
   Map<String, dynamic> toMap() => {
     'itemType': itemType,
@@ -417,6 +446,7 @@ class AiItemAnalysis {
     'previewPath': previewPath,
     'analyzedAt': analyzedAt.toIso8601String(),
     'members': members.map((member) => member.toMap()).toList(),
+    'chatMessages': chatMessages.map((message) => message.toMap()).toList(),
   };
 
   factory AiItemAnalysis.fromMap(Map<String, dynamic> map) => AiItemAnalysis(
@@ -438,7 +468,29 @@ class AiItemAnalysis {
               AiItemReference.fromMap(Map<String, dynamic>.from(member)),
         )
         .toList(),
+    chatMessages: (map['chatMessages'] as List? ?? const [])
+        .whereType<Map>()
+        .map(
+          (message) =>
+              AiAnalysisChatMessage.fromMap(Map<String, dynamic>.from(message)),
+        )
+        .toList(),
   );
+
+  AiItemAnalysis copyWith({List<AiAnalysisChatMessage>? chatMessages}) =>
+      AiItemAnalysis(
+        itemType: itemType,
+        itemId: itemId,
+        itemName: itemName,
+        summary: summary,
+        keywords: keywords,
+        engine: engine,
+        engineModel: engineModel,
+        previewPath: previewPath,
+        analyzedAt: analyzedAt,
+        members: members,
+        chatMessages: chatMessages ?? this.chatMessages,
+      );
 }
 
 /// Fotoğrafa bağlı not metninin biçimi.
@@ -556,6 +608,9 @@ class Note {
   /// Video bölümünün düzeni: `list` (dikey) veya `strip` (yatay şerit).
   String videoLayout;
 
+  /// Fotoğraf bölümünün düzeni: `list` (dikey) veya `strip` (yatay şerit).
+  String photoLayout;
+
   /// Not içindeki bölümlerin (yazı, fotoğraf, ses, belge, video, konum,
   /// alarm) görünüm sırası. Boş liste varsayılan sırayı ifade eder.
   List<String> sectionOrder;
@@ -609,6 +664,7 @@ class Note {
     this.videoWidth,
     this.videoHeight,
     this.videoLayout = 'list',
+    this.photoLayout = 'strip',
     List<String>? sectionOrder,
     List<AudioItem>? audios,
     List<DocumentItem>? documents,
@@ -722,6 +778,7 @@ class Note {
     'videoWidth': videoWidth,
     'videoHeight': videoHeight,
     'videoLayout': videoLayout,
+    'photoLayout': photoLayout,
     'sectionOrder': sectionOrder,
     'audios': audios.map((a) => a.toMap()).toList(),
     'documents': documents.map((d) => d.toMap()).toList(),
@@ -893,6 +950,7 @@ class Note {
       videoWidth: hasVideoSize ? rawVideoWidth : null,
       videoHeight: hasVideoSize ? rawVideoHeight : null,
       videoLayout: map['videoLayout'] == 'strip' ? 'strip' : 'list',
+      photoLayout: map['photoLayout'] == 'list' ? 'list' : 'strip',
       sectionOrder: map['sectionOrder'] is List
           ? (map['sectionOrder'] as List).whereType<String>().toList()
           : <String>[],

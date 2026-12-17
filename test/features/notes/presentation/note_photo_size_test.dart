@@ -6,30 +6,42 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:foto_notlar/features/notes/domain/entities/note.dart';
 import 'package:foto_notlar/features/notes/presentation/screens/note_edit_screen.dart';
 import 'package:foto_notlar/features/notes/presentation/widgets/photo_size_sheet.dart';
+import 'package:foto_notlar/services/media_list_appearance_controller.dart';
+import 'package:foto_notlar/services/media_list_card_shadow_controller.dart';
+import 'package:foto_notlar/services/photo_shadow_controller.dart';
+import 'package:foto_notlar/widgets/bottom_bar_shadow_studio.dart';
+import 'package:foto_notlar/widgets/media_card_geometry.dart';
 
-/// Fotoğraf/video görünümü menüsü, düzenleyicinin alt araç çubuğundaki
-/// "Biçimlendirme ve görünüm" düğmesinden açılan alt sayfada yer alır.
+/// Fotoğraf/video görünüm menüsü, düzenleyicinin alt araç çubuğundaki
+/// "Biçimlendirme ve görünüm" düğmesinden açılan araçlar sayfasındaki
+/// "Fotoğraf görünümü" öğesiyle açılan [PhotoSizeSheet]'tir.
 Future<void> _openPhotoSizeMenu(WidgetTester tester) async {
   await tester.tap(find.byTooltip('Biçimlendirme ve görünüm'));
   await tester.pumpAndSettle();
 
-  // Alt sayfa açıldı mı? İlk bölüm başlığı görünür olmalı.
-  expect(find.text('Sayfa yazı tipi'), findsOneWidget);
+  // Menü listesi tembel çizilir; "Fotoğraf görünümü" en altta olduğu için
+  // önce listeyi kaydırıp öğeyi görünür hale getir.
+  final menuItem = find.text('Fotoğraf görünümü');
+  await tester.dragUntilVisible(
+    menuItem,
+    find.byType(ListView).last,
+    const Offset(0, -240),
+  );
+  await tester.pumpAndSettle();
+  await tester.tap(menuItem);
+  await tester.pumpAndSettle();
 
-  final photoSizeItem = find.text('Fotoğraf görünümü');
-  // Seçenek listenin altında kaldığı için sayfa kaydırılarak görünür yapılır.
-  final sheet = find.byType(ListView).last;
-  for (
-    var attempt = 0;
-    attempt < 6 && photoSizeItem.evaluate().isEmpty;
-    attempt++
-  ) {
-    await tester.drag(sheet, const Offset(0, -200));
-    await tester.pumpAndSettle();
-  }
-  await tester.pumpAndSettle();
-  await tester.tap(photoSizeItem);
-  await tester.pumpAndSettle();
+  // Sayfa açıldı mı? Başlık ve ilk bölüm görünür olmalı.
+  expect(find.text('Fotoğraf görünümü'), findsOneWidget);
+  expect(find.text('Ölçüyü elle ayarla'), findsOneWidget);
+  expect(find.text('Liste kartı'), findsOneWidget);
+  // Liste dikdörtgeni ile fotoğraf/video kartı ayrı yönetilir.
+  expect(find.text('Küçük görsel boyutu'), findsOneWidget);
+  expect(find.text('Küçük görsel köşesi'), findsOneWidget);
+  expect(find.text('Kart köşesi'), findsOneWidget);
+  expect(find.text('Liste kartı köşesi'), findsOneWidget);
+  expect(find.text('Kart gölgesi'), findsOneWidget);
+  expect(find.text('Liste kartı gölgesi'), findsOneWidget);
 }
 
 void main() {
@@ -40,6 +52,94 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
+
+  test('photo layout round-trips and old notes default to strip', () {
+    final note = Note(
+      id: 'layout-note',
+      title: 'Layout note',
+      content: '',
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+      photoLayout: 'list',
+    );
+    expect(Note.fromMap(note.toMap()).photoLayout, 'list');
+
+    final legacyMap = Map<String, dynamic>.from(note.toMap())
+      ..remove('photoLayout');
+    expect(Note.fromMap(legacyMap).photoLayout, 'strip');
+  });
+
+  test(
+    'list card appearance allows full transparency and stays per type',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = MediaListAppearanceController.instance;
+      await controller.load();
+      expect(controller.photoSettings, MediaListCardAppearance.defaults);
+      expect(controller.videoSettings, MediaListCardAppearance.defaults);
+
+      const transparentMatte = MediaListCardAppearance(
+        frosted: false,
+        opacity: 0,
+      );
+      await controller.saveVideo(transparentMatte);
+
+      expect(controller.videoSettings, transparentMatte);
+      expect(controller.photoSettings, MediaListCardAppearance.defaults);
+
+      await controller.load();
+      expect(controller.videoSettings, transparentMatte);
+      expect(controller.photoSettings, MediaListCardAppearance.defaults);
+      expect(
+        MediaListCardAppearance.fromJson(transparentMatte.toJson()),
+        transparentMatte,
+      );
+    },
+  );
+
+  test(
+    'list card thumbnail shape and shadow stay separate from card',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final appearance = MediaListCardAppearance.defaults.copyWith(
+        thumbnailSize: 120,
+        thumbnailCorner: MediaThumbnailCorner.circle,
+      );
+      expect(appearance.thumbnailSize, 120);
+      expect(appearance.thumbnailRadius, 60);
+      expect(appearance.thumbnailCorner, MediaThumbnailCorner.circle);
+      expect(MediaListCardAppearance.fromJson(appearance.toJson()), appearance);
+      expect(
+        appearance
+            .copyWith(thumbnailCorner: MediaThumbnailCorner.sharp)
+            .thumbnailRadius,
+        0,
+      );
+
+      final photoList = PhotoListCardShadowController.instance;
+      final videoList = VideoListCardShadowController.instance;
+      await photoList.load();
+      await videoList.load();
+      await PhotoShadowController.instance.load();
+      final basePhotoCard = PhotoShadowController.instance.settings;
+
+      final listShadow = photoList.settings.copyWith(
+        borderRadius: 44,
+        blurRadius: 12,
+        offsetY: 6,
+      );
+      await photoList.save(listShadow);
+      expect(photoList.settings.borderRadius, 44);
+      expect(videoList.settings, isNot(listShadow));
+      // Kart (şerit) fotoğraf gölgesi liste dikdörtgeninden etkilenmez.
+      expect(PhotoShadowController.instance.settings, basePhotoCard);
+
+      await photoList.load();
+      expect(photoList.settings.borderRadius, 44);
+      expect(photoList.settings.blurRadius, 12);
+      expect(photoList.settings.offsetY, 6);
+    },
+  );
 
   testWidgets('photo size menu saves the entered size', (tester) async {
     await tester.pumpWidget(
@@ -58,11 +158,15 @@ void main() {
     await tester.pumpAndSettle();
 
     await _openPhotoSizeMenu(tester);
+
+    // Kapsam: "Tüm notlar"
     final allScope = find.text('Tüm notlar');
     await tester.ensureVisible(allScope);
     await tester.pumpAndSettle();
     await tester.tap(allScope);
     await tester.pumpAndSettle();
+
+    // Tam değer girişini aç
     final exactToggle = find.byTooltip('Tam değer gir');
     await tester.ensureVisible(exactToggle);
     await tester.pumpAndSettle();
@@ -101,18 +205,20 @@ void main() {
     await tester.pumpAndSettle();
 
     await _openPhotoSizeMenu(tester);
+
     final allScope = find.text('Tüm notlar');
     await tester.ensureVisible(allScope);
     await tester.pumpAndSettle();
     await tester.tap(allScope);
     await tester.pumpAndSettle();
-    // Kare kilit açıkken tek alan vardır; ayrı genişlik/yükseklik için
-    // kilidi kapat.
+
+    // Kare kilidini kapat
     final squareSwitch = find.text('Kare (1:1)');
     await tester.ensureVisible(squareSwitch);
     await tester.pumpAndSettle();
     await tester.tap(squareSwitch);
     await tester.pumpAndSettle();
+
     final exactToggle = find.byTooltip('Tam değer gir');
     await tester.ensureVisible(exactToggle);
     await tester.pumpAndSettle();
@@ -154,12 +260,14 @@ void main() {
     await tester.pumpAndSettle();
 
     await _openPhotoSizeMenu(tester);
+
     final allScope = find.text('Tüm notlar');
     await tester.ensureVisible(allScope);
     await tester.pumpAndSettle();
     await tester.tap(allScope);
     await tester.pumpAndSettle();
 
+    // Hedef: Video (SegmentedButton içindeki label)
     final videoTarget = find.descendant(
       of: find.byType(PhotoSizeSheet),
       matching: find.text('Video'),
@@ -186,8 +294,101 @@ void main() {
 
     final preferences = await SharedPreferences.getInstance();
     expect(preferences.getString('note_editor_video_size'), '120x120');
-    // Video hedefi fotoğraf ölçüsünü değiştirmemeli.
     expect(preferences.getString('note_editor_photo_size'), isNull);
+  });
+
+  test('corner overlay insets keep controls inside rounded cards', () {
+    // Küçük yarıçapta kenar boşluğu kadar içeride durur.
+    expect(
+      mediaCircularOverlayInset(
+        radius: 16,
+        cardWidth: 210,
+        cardHeight: 210,
+        overlayDiameter: 30,
+      ),
+      8,
+    );
+    // Tam dairede (210 px kare fotoğrafta yarıçap 105) bindirmenin merkezi
+    // yay merkezine en fazla (R - yarıçap - boşluk) uzaklıkta kalır.
+    for (final radius in [60.0, 105.0, 256.0]) {
+      const size = 210.0;
+      const diameter = 30.0;
+      const margin = 8.0;
+      final inset = mediaCircularOverlayInset(
+        radius: radius,
+        cardWidth: size,
+        cardHeight: size,
+        overlayDiameter: diameter,
+        margin: margin,
+      );
+      final r = radius.clamp(0.0, size / 2);
+      final center = inset + diameter / 2;
+      if (r > diameter / 2 + margin) {
+        final distance = (r - center) * 1.41421356237;
+        expect(distance + diameter / 2 + margin, lessThanOrEqualTo(r + 1e-6));
+      } else {
+        expect(inset, margin);
+      }
+    }
+    // İlaç biçimli sayaç rozeti de köşe yayının içinde kalır.
+    final boxInset = mediaBoxOverlayInset(
+      radius: 105,
+      cardWidth: 210,
+      cardHeight: 210,
+    );
+    expect(boxInset, greaterThan(8));
+    expect((105 - boxInset) * 1.41421356237 + 8, lessThanOrEqualTo(105 + 1e-6));
+  });
+
+  testWidgets('video target saves only video corner settings', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: ElevatedButton(
+                onPressed: () => showPhotoSizeSheet(
+                  context,
+                  initialWidth: 210,
+                  initialHeight: 210,
+                ),
+                child: const Text('Aç'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Aç'));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(PhotoSizeSheet);
+    final videoTarget = find.descendant(
+      of: sheet,
+      matching: find.text('Video'),
+    );
+    await tester.ensureVisible(videoTarget);
+    await tester.pumpAndSettle();
+    await tester.tap(videoTarget);
+    await tester.pumpAndSettle();
+
+    final cornerSlider = find
+        .descendant(
+          of: find.byType(CornerControls),
+          matching: find.byType(Slider),
+        )
+        .first;
+    await tester.ensureVisible(cornerSlider);
+    await tester.pumpAndSettle();
+    await tester.drag(cornerSlider, const Offset(90, 0));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Uygula'));
+    await tester.pumpAndSettle();
+
+    final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getString('video_card_shadow_settings_v1'), isNotNull);
+    expect(preferences.getString('photo_shadow_settings_v1'), isNull);
   });
 
   testWidgets('text blocks render their Markdown preview', (tester) async {

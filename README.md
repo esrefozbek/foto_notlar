@@ -64,6 +64,16 @@ talimat olarak eklenir; `ETİKETLER:` satırında tam bu sayıda etiket istenir.
 Prompt metninde `{keywordCount}` yer tutucusu kullanılırsa analiz sırasında
 gerçek ayar değeriyle değiştirilir. Prompt düzenleyicideki token düğmesi bunu
 imleç konumuna ekler; tokenı yazmak zorunlu değildir.
+## Fotoğraf ve video görünümü
+
+Not içindeki fotoğraf ve video bölümleri ayrı ayrı liste veya yatay kart şeridi
+olarak gösterilebilir; seçim not verisinde saklanır. Boyut, köşe/gölge ve aralık
+tercihleri fotoğraflar ile videolar için bağımsız tutulur. Görünüm sayfasındaki
+hedef seçimi yalnızca seçilen medya türünü, “Tümü” ise ikisini birden günceller.
+Eski ortak köşe/gölge ve aralık tercihleri ilk yüklemede video ayarlarına da
+kopyalanarak mevcut görünüm korunur. Normal fotoğraflara arka plan görsellerinin
+okunabilirlik katmanı uygulanmaz; bu katman yalnızca arka plan görseline aittir.
+
 ## Geliştirme
 
 ```shell

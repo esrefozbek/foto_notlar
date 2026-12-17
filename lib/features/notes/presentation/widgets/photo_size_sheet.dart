@@ -1,9 +1,12 @@
 import 'dart:math' as math;
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../services/bottom_bar_shadow_controller.dart';
+import '../../../../services/media_list_appearance_controller.dart';
+import '../../../../services/media_list_card_shadow_controller.dart';
 import '../../../../services/media_spacing_controller.dart';
 import '../../../../services/photo_shadow_controller.dart';
 import '../../../../widgets/bottom_bar_shadow_studio.dart';
@@ -167,9 +170,32 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
   /// Köşe ve gölge taslağı. "Uygula" denince kaydedilir; gölge stüdyosu
   /// kendi kaydetmesini kendisi yapar ve dönüşte bu taslak tazelenir.
   late BottomBarShadowSettings _appearance;
+  late BottomBarShadowSettings _photoAppearance;
+  late BottomBarShadowSettings _videoAppearance;
+  late BottomBarShadowSettings _allAppearance;
 
-  /// Fotoğraf ve video şeritlerindeki kart aralığı taslağı (px).
+  /// Liste düzenindeki satır kartlarının yüzey taslağı (buzlu cam / mat,
+  /// opaklık, küçük görsel boyutu ve köşe biçimi). Hedef başına ayrı
+  /// tutulur; "Uygula" ile kaydedilir.
+  late MediaListCardAppearance _listAppearance;
+  late MediaListCardAppearance _photoListAppearance;
+  late MediaListCardAppearance _videoListAppearance;
+  late MediaListCardAppearance _allListAppearance;
+
+  /// Liste dikdörtgeninin köşe ve gölge taslağı; şerit/kart düzenindeki
+  /// fotoğraf/video kartının köşe ve gölgesinden (bkz. [_appearance])
+  /// bağımsızdır. Hedef başına ayrı tutulur; "Uygula" ile kaydedilir.
+  late BottomBarShadowSettings _listCardShadow;
+  late BottomBarShadowSettings _photoListCardShadow;
+  late BottomBarShadowSettings _videoListCardShadow;
+  late BottomBarShadowSettings _allListCardShadow;
+
+  /// Seçili medya hedefinin kart aralığı taslağı (px).
   late int _spacing;
+  late int _photoSpacing;
+  late int _videoSpacing;
+  late int _allSpacing;
+  int _previewImageIndex = 0;
 
   /// Tam sayı alanları açık mı? Kaydırıcı kaba ayar, alanlar kesin değer için.
   bool _exact = false;
@@ -178,6 +204,7 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
   late final TextEditingController _heightController;
   final FocusNode _widthFocus = FocusNode();
   final FocusNode _heightFocus = FocusNode();
+  final PageController _previewController = PageController();
 
   @override
   void initState() {
@@ -201,13 +228,52 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
     _width = activeDraft.$1;
     _height = activeDraft.$2;
     _square = _width == _height;
-    _appearance = PhotoShadowLimits.clamp(
+    _photoAppearance = PhotoShadowLimits.clamp(
       PhotoShadowController.instance.settings,
     );
-    _spacing = MediaSpacingController.instance.spacing.round().clamp(
+    _videoAppearance = PhotoShadowLimits.clamp(
+      VideoShadowController.instance.settings,
+    );
+    _allAppearance = _photoAppearance;
+    _appearance = switch (_target) {
+      PhotoSizeTarget.photos => _photoAppearance,
+      PhotoSizeTarget.videos => _videoAppearance,
+      PhotoSizeTarget.all => _allAppearance,
+    };
+    _photoListAppearance = MediaListAppearanceController.instance.photoSettings;
+    _videoListAppearance = MediaListAppearanceController.instance.videoSettings;
+    _allListAppearance = _photoListAppearance;
+    _listAppearance = switch (_target) {
+      PhotoSizeTarget.photos => _photoListAppearance,
+      PhotoSizeTarget.videos => _videoListAppearance,
+      PhotoSizeTarget.all => _allListAppearance,
+    };
+    _photoListCardShadow = PhotoShadowLimits.clamp(
+      PhotoListCardShadowController.instance.settings,
+    );
+    _videoListCardShadow = PhotoShadowLimits.clamp(
+      VideoListCardShadowController.instance.settings,
+    );
+    _allListCardShadow = _photoListCardShadow;
+    _listCardShadow = switch (_target) {
+      PhotoSizeTarget.photos => _photoListCardShadow,
+      PhotoSizeTarget.videos => _videoListCardShadow,
+      PhotoSizeTarget.all => _allListCardShadow,
+    };
+    _photoSpacing = MediaSpacingController.instance.photoSpacing.round().clamp(
       kMediaSpacingMin,
       kMediaSpacingMax,
     );
+    _videoSpacing = MediaSpacingController.instance.videoSpacing.round().clamp(
+      kMediaSpacingMin,
+      kMediaSpacingMax,
+    );
+    _allSpacing = _photoSpacing;
+    _spacing = switch (_target) {
+      PhotoSizeTarget.photos => _photoSpacing,
+      PhotoSizeTarget.videos => _videoSpacing,
+      PhotoSizeTarget.all => _allSpacing,
+    };
     _widthController = TextEditingController(text: '$_width');
     _heightController = TextEditingController(text: '$_height');
   }
@@ -218,7 +284,21 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
     _heightController.dispose();
     _widthFocus.dispose();
     _heightFocus.dispose();
+    _previewController.dispose();
     super.dispose();
+  }
+
+  /// Önizlemedeki fotoğrafı sayfa numarasına geçirir.
+  void _goToPreview(int index) {
+    if (index < 0 || index >= widget.sampleImagePaths.length) return;
+    setState(() => _previewImageIndex = index);
+    if (_previewController.hasClients) {
+      _previewController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   (int, int) _draftFor(PhotoSizeTarget target) => switch (target) {
@@ -245,14 +325,55 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
   void _selectTarget(PhotoSizeTarget next) {
     if (next == _target) return;
     _rememberDraft();
+    _rememberAppearanceDraft();
     setState(() {
       _target = next;
       final draft = _draftFor(next);
       _width = draft.$1;
       _height = draft.$2;
       _square = _width == _height;
+      _appearance = switch (next) {
+        PhotoSizeTarget.photos => _photoAppearance,
+        PhotoSizeTarget.videos => _videoAppearance,
+        PhotoSizeTarget.all => _allAppearance,
+      };
+      _listAppearance = switch (next) {
+        PhotoSizeTarget.photos => _photoListAppearance,
+        PhotoSizeTarget.videos => _videoListAppearance,
+        PhotoSizeTarget.all => _allListAppearance,
+      };
+      _listCardShadow = switch (next) {
+        PhotoSizeTarget.photos => _photoListCardShadow,
+        PhotoSizeTarget.videos => _videoListCardShadow,
+        PhotoSizeTarget.all => _allListCardShadow,
+      };
+      _spacing = switch (next) {
+        PhotoSizeTarget.photos => _photoSpacing,
+        PhotoSizeTarget.videos => _videoSpacing,
+        PhotoSizeTarget.all => _allSpacing,
+      };
       _syncExactFields();
     });
+  }
+
+  void _rememberAppearanceDraft() {
+    switch (_target) {
+      case PhotoSizeTarget.photos:
+        _photoAppearance = _appearance;
+        _photoListAppearance = _listAppearance;
+        _photoListCardShadow = _listCardShadow;
+        _photoSpacing = _spacing;
+      case PhotoSizeTarget.videos:
+        _videoAppearance = _appearance;
+        _videoListAppearance = _listAppearance;
+        _videoListCardShadow = _listCardShadow;
+        _videoSpacing = _spacing;
+      case PhotoSizeTarget.all:
+        _allAppearance = _appearance;
+        _allListAppearance = _listAppearance;
+        _allListCardShadow = _listCardShadow;
+        _allSpacing = _spacing;
+    }
   }
 
   /// Kaydırıcı değiştiğinde alanları güncel değerle eşitler.
@@ -361,14 +482,61 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
   Future<void> _apply() async {
     if (!_exactValuesValid) return;
     FocusScope.of(context).unfocus();
-    final controller = PhotoShadowController.instance;
-    final saved = PhotoShadowLimits.clamp(controller.settings);
-    if (_appearance != saved) {
-      await controller.save(PhotoShadowLimits.clamp(_appearance));
-    }
+    _rememberAppearanceDraft();
     final spacingController = MediaSpacingController.instance;
-    if (_spacing != spacingController.spacing) {
-      await spacingController.save(_spacing.toDouble());
+    final appearance = PhotoShadowLimits.clamp(_appearance);
+    if (_target != PhotoSizeTarget.videos &&
+        appearance != PhotoShadowController.instance.settings) {
+      await PhotoShadowController.instance.save(appearance);
+    }
+    if (_target != PhotoSizeTarget.photos &&
+        appearance != VideoShadowController.instance.settings) {
+      await VideoShadowController.instance.save(appearance);
+    }
+    final photoSpacingToSave = _target == PhotoSizeTarget.all
+        ? _spacing
+        : _photoSpacing;
+    final videoSpacingToSave = _target == PhotoSizeTarget.all
+        ? _spacing
+        : _videoSpacing;
+    if (_target != PhotoSizeTarget.videos &&
+        photoSpacingToSave != spacingController.photoSpacing.round()) {
+      await spacingController.savePhoto(photoSpacingToSave.toDouble());
+    }
+    if (_target != PhotoSizeTarget.photos &&
+        videoSpacingToSave != spacingController.videoSpacing.round()) {
+      await spacingController.saveVideo(videoSpacingToSave.toDouble());
+    }
+    final listAppearanceController = MediaListAppearanceController.instance;
+    final photoListToSave = _target == PhotoSizeTarget.all
+        ? _listAppearance
+        : _photoListAppearance;
+    final videoListToSave = _target == PhotoSizeTarget.all
+        ? _listAppearance
+        : _videoListAppearance;
+    if (_target != PhotoSizeTarget.videos &&
+        photoListToSave != listAppearanceController.photoSettings) {
+      await listAppearanceController.savePhoto(photoListToSave);
+    }
+    if (_target != PhotoSizeTarget.photos &&
+        videoListToSave != listAppearanceController.videoSettings) {
+      await listAppearanceController.saveVideo(videoListToSave);
+    }
+    final photoListShadowToSave = PhotoShadowLimits.clamp(
+      _target == PhotoSizeTarget.all ? _listCardShadow : _photoListCardShadow,
+    );
+    final videoListShadowToSave = PhotoShadowLimits.clamp(
+      _target == PhotoSizeTarget.all ? _listCardShadow : _videoListCardShadow,
+    );
+    if (_target != PhotoSizeTarget.videos &&
+        photoListShadowToSave !=
+            PhotoListCardShadowController.instance.settings) {
+      await PhotoListCardShadowController.instance.save(photoListShadowToSave);
+    }
+    if (_target != PhotoSizeTarget.photos &&
+        videoListShadowToSave !=
+            VideoListCardShadowController.instance.settings) {
+      await VideoListCardShadowController.instance.save(videoListShadowToSave);
     }
     if (!mounted) return;
     _rememberDraft();
@@ -380,19 +548,45 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
     ));
   }
 
-  /// Gölge stüdyosunu bu sayfadaki köşe taslağıyla açar; kaydedilen ayarlar
-  /// dönüşte hem bu sayfaya hem de tüm fotoğraflara yansır.
-  Future<void> _openShadowStudio() async {
+  /// Şerit/kart düzenindeki fotoğraf/video kartının köşe ve gölge
+  /// stüdyosunu seçili hedefin taslağıyla açar.
+  ///
+  /// Stüdyo burada doğrudan kaydetmez; sonuç yalnızca bu sayfanın taslağına
+  /// işlenir ve "Uygula"ya basıldığında seçili hedefe kaydedilir. Böylece
+  /// "Vazgeç" hiçbir ayarı kalıcı olarak değiştirmez.
+  Future<void> _openShadowStudio({bool listCard = false}) async {
     FocusScope.of(context).unfocus();
+    final isVideo = _target == PhotoSizeTarget.videos;
     final result = await showShadowStudio(
       context,
-      target: ShadowStudioTarget.photoCard,
-      initialSettings: _appearance,
+      target: listCard
+          ? (isVideo
+                ? ShadowStudioTarget.videoListCard
+                : ShadowStudioTarget.photoListCard)
+          : (isVideo
+                ? ShadowStudioTarget.videoCard
+                : ShadowStudioTarget.photoCard),
+      initialSettings: listCard ? _listCardShadow : _appearance,
       sampleImagePaths: widget.sampleImagePaths,
+      persistOnSave: false,
+      titleOverride: switch (_target) {
+        PhotoSizeTarget.photos => null,
+        PhotoSizeTarget.videos => null,
+        PhotoSizeTarget.all =>
+          listCard
+              ? 'Fotoğraf ve video liste kartı köşesi ve gölgesi'
+              : 'Fotoğraf ve video köşesi ve gölgesi',
+      },
     );
     if (!mounted || result == null) return;
     setState(() {
-      _appearance = PhotoShadowLimits.clamp(result);
+      final clamped = PhotoShadowLimits.clamp(result);
+      if (listCard) {
+        _listCardShadow = clamped;
+      } else {
+        _appearance = clamped;
+      }
+      _rememberAppearanceDraft();
     });
   }
 
@@ -401,9 +595,6 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final insets = MediaQuery.viewInsetsOf(context).bottom;
-    final samplePath = widget.sampleImagePaths.isNotEmpty
-        ? widget.sampleImagePaths.first
-        : null;
 
     return Padding(
       padding: EdgeInsets.only(bottom: insets),
@@ -463,9 +654,19 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
               child: _SizePreview(
                 width: _width,
                 height: _height,
-                imagePath: samplePath,
+                imagePaths: widget.sampleImagePaths,
+                imageIndex: _previewImageIndex,
                 appearance: _appearance,
                 target: _target,
+                pageController: _previewController,
+                onPageChanged: (index) =>
+                    setState(() => _previewImageIndex = index),
+                onPrevious: _previewImageIndex > 0
+                    ? () => _goToPreview(_previewImageIndex - 1)
+                    : null,
+                onNext: _previewImageIndex < widget.sampleImagePaths.length - 1
+                    ? () => _goToPreview(_previewImageIndex + 1)
+                    : null,
               ),
             ),
             const Divider(height: 1),
@@ -512,8 +713,8 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
                     const SizedBox(height: 6),
                     Text(
                       _scope == PhotoSizeScope.note
-                          ? 'Yalnızca bu nottaki $_targetLabel için geçerli'
-                          : 'Tüm notlardaki $_targetLabel için geçerli',
+                          ? 'Boyut yalnızca bu nottaki $_targetLabel için geçerli'
+                          : 'Boyut tüm notlardaki $_targetLabel için geçerli',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),
@@ -603,40 +804,255 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
                     const Divider(height: 30),
 
                     // ── 2. Aralık (tüm notlar) ────────────────────────────
-                    const StudioSectionHeader(
+                    StudioSectionHeader(
                       icon: Icons.horizontal_distribute_rounded,
                       title: 'Aralık',
-                      subtitle:
-                          'Fotoğraflar ve videolar arası mesafe • tüm notlar',
+                      subtitle: switch (_target) {
+                        PhotoSizeTarget.photos =>
+                          'Fotoğraf kartları arası mesafe',
+                        PhotoSizeTarget.videos => 'Video kartları arası mesafe',
+                        PhotoSizeTarget.all =>
+                          'Fotoğraf ve video kartları arası mesafe',
+                      },
                     ),
                     _SpacingControls(
                       value: _spacing,
+                      infoText: switch (_target) {
+                        PhotoSizeTarget.photos =>
+                          'Tüm notlardaki fotoğraf kartlarının aralığını '
+                              'değiştirir. "Uygula" ile kaydedilir.',
+                        PhotoSizeTarget.videos =>
+                          'Tüm notlardaki video kartlarının aralığını '
+                              'değiştirir. "Uygula" ile kaydedilir.',
+                        PhotoSizeTarget.all =>
+                          'Tüm notlardaki fotoğraf ve video kartlarının '
+                              'aralığını birlikte değiştirir. "Uygula" ile '
+                              'kaydedilir.',
+                      },
                       onChanged: (value) => setState(() => _spacing = value),
                     ),
                     const Divider(height: 30),
 
-                    // ── 3. Köşe (tüm notlar) ──────────────────────────────
+                    // ── 3. Liste kartı görünümü ─────────────────────────
+                    const StudioSectionHeader(
+                      icon: Icons.view_agenda_outlined,
+                      title: 'Liste kartı',
+                      subtitle: 'Seçili hedefe; liste düzeninde tüm notlarda',
+                    ),
+                    SegmentedButton<bool>(
+                      segments: const [
+                        ButtonSegment(
+                          value: true,
+                          icon: Icon(Icons.blur_on_rounded, size: 16),
+                          label: Text('Buzlu cam'),
+                        ),
+                        ButtonSegment(
+                          value: false,
+                          icon: Icon(Icons.crop_square_rounded, size: 16),
+                          label: Text('Mat'),
+                        ),
+                      ],
+                      selected: {_listAppearance.frosted},
+                      showSelectedIcon: false,
+                      style: SegmentedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: theme.textTheme.labelMedium,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onSelectionChanged: (selection) => setState(
+                        () => _listAppearance = _listAppearance.copyWith(
+                          frosted: selection.first,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Yüzey opaklığı',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '%${(_listAppearance.opacity * 100).round()}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: _listAppearance.opacity.clamp(0.0, 1.0),
+                      min: 0,
+                      max: 1,
+                      divisions: 20,
+                      label: '%${(_listAppearance.opacity * 100).round()}',
+                      onChanged: (value) => setState(
+                        () => _listAppearance = _listAppearance.copyWith(
+                          opacity: value,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      _listAppearance.frosted
+                          ? "Buzlu cam arka planı bulanıklaştırır; opaklık %0'da yalnızca bulanıklık kalır."
+                          : 'Mat yüzey arka planı bulanıklaştırmaz; %0 tamamen saydamdır.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Küçük görsel boyutu',
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${_listAppearance.thumbnailSize.round()} px',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    Slider(
+                      value: _listAppearance.thumbnailSize.clamp(
+                        MediaListCardAppearance.minThumbnailSize,
+                        MediaListCardAppearance.maxThumbnailSize,
+                      ),
+                      min: MediaListCardAppearance.minThumbnailSize,
+                      max: MediaListCardAppearance.maxThumbnailSize,
+                      divisions: 24,
+                      label: '${_listAppearance.thumbnailSize.round()} px',
+                      onChanged: (value) => setState(
+                        () => _listAppearance = _listAppearance.copyWith(
+                          thumbnailSize: value,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      'Küçük görsel köşesi',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SegmentedButton<MediaThumbnailCorner>(
+                      segments: const [
+                        ButtonSegment(
+                          value: MediaThumbnailCorner.sharp,
+                          icon: Icon(Icons.crop_square_rounded, size: 16),
+                          label: Text('Keskin'),
+                        ),
+                        ButtonSegment(
+                          value: MediaThumbnailCorner.soft,
+                          icon: Icon(Icons.rounded_corner_rounded, size: 16),
+                          label: Text('Yumuşak'),
+                        ),
+                        ButtonSegment(
+                          value: MediaThumbnailCorner.circle,
+                          icon: Icon(Icons.circle_outlined, size: 16),
+                          label: Text('Daire'),
+                        ),
+                      ],
+                      selected: {_listAppearance.thumbnailCorner},
+                      showSelectedIcon: false,
+                      style: SegmentedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        textStyle: theme.textTheme.labelMedium,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                      ),
+                      onSelectionChanged: (selection) => setState(
+                        () => _listAppearance = _listAppearance.copyWith(
+                          thumbnailCorner: selection.first,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _ListCardPreview(
+                      appearance: _listAppearance,
+                      cardShadow: _listCardShadow,
+                      imagePath: widget.sampleImagePaths.isEmpty
+                          ? null
+                          : widget.sampleImagePaths.first,
+                    ),
+                    const Divider(height: 30),
+
+                    // ── 4. Köşe (tüm notlar) ──────────────────────────────
                     const StudioSectionHeader(
                       icon: Icons.rounded_corner_rounded,
                       title: 'Köşe',
-                      subtitle: 'Tüm notlardaki fotoğraflara uygulanır',
+                      subtitle: 'Kart ve liste dikdörtgeni ayrı; seçili hedefe',
                     ),
+                    Text(
+                      'Kart köşesi',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
                     CornerControls(
                       value: _appearance,
                       maxRadius: PhotoShadowLimits.maxRadius,
                       onChanged: (next) => setState(() => _appearance = next),
                     ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Liste kartı köşesi',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    CornerControls(
+                      value: _listCardShadow,
+                      maxRadius: PhotoShadowLimits.maxRadius,
+                      onChanged: (next) =>
+                          setState(() => _listCardShadow = next),
+                    ),
                     const Divider(height: 30),
 
-                    // ── 4. Gölge (tüm notlar) ─────────────────────────────
+                    // ── 5. Gölge (tüm notlar) ─────────────────────────────
                     const StudioSectionHeader(
                       icon: Icons.blur_on_rounded,
                       title: 'Gölge',
-                      subtitle: 'Tüm notlardaki fotoğraflara uygulanır',
+                      subtitle: 'Kart ve liste dikdörtgeni ayrı; seçili hedefe',
                     ),
+                    Text(
+                      'Kart gölgesi',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
                     _PhotoShadowTile(
                       settings: _appearance,
-                      onOpen: _openShadowStudio,
+                      onOpen: () => _openShadowStudio(),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Liste kartı gölgesi',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    _PhotoShadowTile(
+                      settings: _listCardShadow,
+                      title: 'Liste kartı gölge stüdyosunu aç',
+                      onOpen: () => _openShadowStudio(listCard: true),
                     ),
                   ],
                 ),
@@ -673,19 +1089,153 @@ class _PhotoSizeSheetState extends State<PhotoSizeSheet> {
   }
 }
 
+/// Liste kartı görünümünün (buzlu cam / mat, opaklık, küçük görsel boyutu ve
+/// köşesi, liste dikdörtgeni köşesi ve gölgesi) canlı mini önizlemesi.
+///
+/// Örnek fotoğraf varsa arka planda o kullanılır; yoksa renkli bir zemin
+/// üzerinde bulanıklık ve saydamlık etkisi gösterilir.
+class _ListCardPreview extends StatelessWidget {
+  const _ListCardPreview({
+    required this.appearance,
+    required this.cardShadow,
+    this.imagePath,
+  });
+
+  final MediaListCardAppearance appearance;
+  final BottomBarShadowSettings cardShadow;
+  final String? imagePath;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final opacity = appearance.opacity.clamp(0.0, 1.0).toDouble();
+    final shadow = PhotoShadowLimits.clamp(cardShadow);
+    final corners = shadow.effectiveBorderRadius;
+    // Mini önizlemede küçük görsel ve köşesi aynı oranla küçültülür.
+    final thumbSize = (appearance.thumbnailSize * 0.62).clamp(24.0, 76.0);
+    final thumbRadius = appearance.thumbnailRadius * 0.62;
+    final hasImage = imagePath != null && imagePath!.isNotEmpty;
+    final previewHeight = math.max(124.0, thumbSize + 56);
+
+    final card = Container(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      decoration: BoxDecoration(
+        borderRadius: corners,
+        boxShadow: shadow.toBoxShadows(themeColor: scheme.primary),
+      ),
+      child: ClipRRect(
+        borderRadius: corners,
+        child: BackdropFilter(
+          filter: appearance.frosted
+              ? ImageFilter.blur(sigmaX: 14, sigmaY: 14)
+              : ImageFilter.blur(sigmaX: 0, sigmaY: 0),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: scheme.surface.withValues(alpha: opacity),
+              borderRadius: corners,
+              border: Border.all(
+                color: scheme.onSurface.withValues(alpha: 0.16 * opacity),
+              ),
+            ),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(thumbRadius),
+                  child: SizedBox(
+                    width: thumbSize,
+                    height: thumbSize,
+                    child: hasImage
+                        ? NoteFileImage(path: imagePath!, fit: BoxFit.cover)
+                        : ColoredBox(
+                            color: scheme.primary.withValues(alpha: 0.35),
+                            child: Icon(
+                              Icons.photo_outlined,
+                              size: thumbSize * 0.48,
+                              color: scheme.primary,
+                            ),
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Fotoğraf adı',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Fotoğraf metni',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: scheme.onSurface),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.more_vert, size: 18, color: scheme.onSurface),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return SizedBox(
+      height: previewHeight,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(18),
+            child: hasImage
+                ? NoteFileImage(path: imagePath!, fit: BoxFit.cover)
+                : DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          scheme.primaryContainer,
+                          scheme.tertiaryContainer,
+                        ],
+                      ),
+                    ),
+                  ),
+          ),
+          Center(child: card),
+        ],
+      ),
+    );
+  }
+}
+
 /// Seçilen ölçünün not içinde nasıl göründüğünü gösteren canlı önizleme.
 ///
 /// Örnek fotoğraf, o anki ekran genişliğindeki not sayfasına oranla çizilir;
 /// böylece seçilen ölçünün notta ne kadar yer kapladığı doğrudan görülür.
 /// Notta fotoğrafın yanında metin yoktur; bu yüzden önizleme yalnızca
-/// fotoğrafı gösterir.
+/// fotoğrafı gösterir. Birden fazla fotoğraf varsa gölge stüdyosundaki gibi
+/// yatay kaydırmayla (PageView) diğerlerine geçilebilir.
 class _SizePreview extends StatelessWidget {
   const _SizePreview({
     required this.width,
     required this.height,
     required this.appearance,
     required this.target,
-    this.imagePath,
+    this.imagePaths = const [],
+    this.imageIndex = 0,
+    this.pageController,
+    this.onPageChanged,
+    this.onPrevious,
+    this.onNext,
   });
 
   final int width;
@@ -697,8 +1247,15 @@ class _SizePreview extends StatelessWidget {
   /// Ölçünün uygulanacağı kart türü; etikette gösterilir.
   final PhotoSizeTarget target;
 
-  /// Notun ilk fotoğrafı; varsa önizlemede gerçek görsel kullanılır.
-  final String? imagePath;
+  /// Notun fotoğrafları; boşsa temsili görsel çizilir.
+  final List<String> imagePaths;
+  final int imageIndex;
+
+  /// Birden fazla fotoğraf arasında sayfa geçişi için denetleyici.
+  final PageController? pageController;
+  final ValueChanged<int>? onPageChanged;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
 
   static const double _maxSampleHeight = 180;
 
@@ -732,17 +1289,50 @@ class _SizePreview extends StatelessWidget {
           offsetX: shadow.offsetX * scale,
           offsetY: shadow.offsetY * scale,
         );
-        final photo = _PreviewPhoto(
-          width: sampleWidth,
-          height: sampleHeight,
-          imagePath: imagePath,
-          corners: corners,
-          shadows: previewShadow.toBoxShadows(themeColor: scheme.primary),
-        );
+        final shadows = previewShadow.toBoxShadows(themeColor: scheme.primary);
+        final hasImages = imagePaths.isNotEmpty;
+        final safeIndex = hasImages
+            ? imageIndex.clamp(0, imagePaths.length - 1)
+            : 0;
+        final multiple = imagePaths.length > 1;
+
+        Widget pageFor(String? imagePath) {
+          final photo = _PreviewPhoto(
+            width: sampleWidth,
+            height: sampleHeight,
+            imagePath: imagePath,
+            corners: corners,
+            shadows: shadows,
+          );
+          if (fits) return Center(child: photo);
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const ClampingScrollPhysics(),
+            child: Row(children: [photo, const SizedBox(width: 10)]),
+          );
+        }
+
+        final Widget previewContent;
+        if (multiple && pageController != null) {
+          previewContent = PageView.builder(
+            controller: pageController,
+            // Örnek kutudan genişken yatay sürükleme fotoğrafı kaydırır;
+            // diğer fotoğraflara ok düğmeleriyle geçilir.
+            physics: fits
+                ? const PageScrollPhysics()
+                : const NeverScrollableScrollPhysics(),
+            itemCount: imagePaths.length,
+            onPageChanged: (index) => onPageChanged?.call(index),
+            itemBuilder: (context, index) => pageFor(imagePaths[index]),
+          );
+        } else {
+          previewContent = pageFor(hasImages ? imagePaths[safeIndex] : null);
+        }
+
         final ratio = width / pageWidth;
         final percent = (ratio * 100).round();
-        final sampleLabel = imagePath != null
-            ? 'notundaki ilk fotoğraf'
+        final sampleLabel = hasImages
+            ? 'notundaki fotoğraf ${safeIndex + 1}/${imagePaths.length} • kaydır'
             : 'temsili görsel';
         final targetLabel = switch (target) {
           PhotoSizeTarget.photos => 'Fotoğraf kartı',
@@ -769,15 +1359,7 @@ class _SizePreview extends StatelessWidget {
                 width: double.infinity,
                 // Gölgenin önizleme kutusunda kırpılmaması için nefes payı.
                 height: sampleHeight + 20,
-                child: fits
-                    ? Center(child: photo)
-                    : SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        physics: const ClampingScrollPhysics(),
-                        child: Row(
-                          children: [photo, const SizedBox(width: 10)],
-                        ),
-                      ),
+                child: previewContent,
               ),
             ),
             const SizedBox(height: 6),
@@ -799,6 +1381,32 @@ class _SizePreview extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (multiple) ...[
+                  IconButton(
+                    tooltip: 'Önceki fotoğraf',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
+                    ),
+                    iconSize: 20,
+                    onPressed: onPrevious,
+                    icon: const Icon(Icons.chevron_left_rounded),
+                  ),
+                  IconButton(
+                    tooltip: 'Sonraki fotoğraf',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
+                    ),
+                    iconSize: 20,
+                    onPressed: onNext,
+                    icon: const Icon(Icons.chevron_right_rounded),
+                  ),
+                ],
               ],
             ),
           ],
@@ -886,9 +1494,14 @@ class _PreviewPhoto extends StatelessWidget {
 
 /// Fotoğraf ve video şeritlerindeki kart aralığını ayarlayan kaydırıcı.
 class _SpacingControls extends StatelessWidget {
-  const _SpacingControls({required this.value, required this.onChanged});
+  const _SpacingControls({
+    required this.value,
+    required this.infoText,
+    required this.onChanged,
+  });
 
   final int value;
+  final String infoText;
   final ValueChanged<int> onChanged;
 
   @override
@@ -972,8 +1585,7 @@ class _SpacingControls extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'Hem fotoğraf hem video şeritlerine uygulanır. '
-                  'Değişiklik "Uygula" ile kaydedilir.',
+                  infoText,
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
@@ -989,10 +1601,15 @@ class _SpacingControls extends StatelessWidget {
 
 /// Gölge stüdyosuna giden satır; o anki gölge taslağını özetler.
 class _PhotoShadowTile extends StatelessWidget {
-  const _PhotoShadowTile({required this.settings, required this.onOpen});
+  const _PhotoShadowTile({
+    required this.settings,
+    required this.onOpen,
+    this.title = 'Gölge stüdyosunu aç',
+  });
 
   final BottomBarShadowSettings settings;
   final VoidCallback onOpen;
+  final String title;
 
   @override
   Widget build(BuildContext context) {
@@ -1003,7 +1620,7 @@ class _PhotoShadowTile extends StatelessWidget {
         ? 'Açık • Opaklık %${(value.opacity * 100).round()} • '
               'Bulanıklık ${value.blurRadius.round()} px • '
               'Kayma ${value.offsetX.round()}, ${value.offsetY.round()} px'
-        : 'Kapalı • Fotoğraflar düz durur';
+        : 'Kapalı • Kartlar düz durur';
     return InkWell(
       onTap: onOpen,
       borderRadius: BorderRadius.circular(14),
@@ -1023,7 +1640,7 @@ class _PhotoShadowTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Gölge stüdyosunu aç',
+                    title,
                     style: theme.textTheme.labelLarge?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),

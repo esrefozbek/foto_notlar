@@ -1626,23 +1626,229 @@ class AiService {
     return result;
   }
 
+  /// Sends a follow-up question using the currently selected AI provider.
+  static Future<String> askAboutItemAnalysis({
+    required String noteTitle,
+    required AiItemAnalysis analysis,
+    required List<AiAnalysisChatMessage> history,
+    required String question,
+  }) async {
+    final providerId = await getProviderId();
+    final preset = getProvider(providerId);
+    final apiKey = await getApiKey(providerId: providerId);
+    if (apiKey == null || apiKey.trim().isEmpty) {
+      throw AiApiException(
+        statusCode: 0,
+        message: 'AI sağlayıcısı için API anahtarı ayarlanmamış.',
+        provider: providerId,
+      );
+    }
+    final modelId = await getModelId(providerId: providerId);
+    final itemContext = [
+      'Not başlığı: $noteTitle',
+      'İncelenen öğe/grup: ${analysis.itemName}',
+      if (analysis.members.isNotEmpty)
+        'Öğe adları: ${analysis.members.map((member) => member.itemName).join(', ')}',
+      'İlk AI incelemesi: ${analysis.summary}',
+      if (analysis.keywords.isNotEmpty)
+        'Anahtar kelimeler: ${analysis.keywords.join(', ')}',
+      'Yalnızca bu bağlam ve konuşma geçmişi hakkında yanıt ver. Bilmediğin '
+          'ayrıntıları uydurma; gerekirse açıkça belirt.',
+    ].join('\n');
+
+    final responseText = switch (preset.kind) {
+      AiProviderKind.gemini => await _askGeminiFollowUp(
+        modelId: modelId,
+        apiKey: apiKey,
+        context: itemContext,
+        analysisSummary: analysis.summary,
+        history: history,
+        question: question,
+      ),
+      AiProviderKind.openAiCompatible => await _askOpenAiFollowUp(
+        preset: preset,
+        modelId: modelId,
+        apiKey: apiKey,
+        context: itemContext,
+        history: history,
+        question: question,
+      ),
+    };
+    return responseText;
+  }
+
+  static Future<String> _askGeminiFollowUp({
+    required String modelId,
+    required String apiKey,
+    required String context,
+    required String analysisSummary,
+    required List<AiAnalysisChatMessage> history,
+    required String question,
+  }) async {
+    final contents = <Map<String, dynamic>>[
+      {
+        'role': 'user',
+        'parts': [
+          {
+            'text':
+                'Bu analizi temel alarak devam sorularını yanıtla.\n$context',
+          },
+        ],
+      },
+      {
+        'role': 'model',
+        'parts': [
+          {'text': analysisSummary},
+        ],
+      },
+      for (final message in history)
+        {
+          'role': message.role == 'assistant' ? 'model' : 'user',
+          'parts': [
+            {'text': message.text},
+          ],
+        },
+      {
+        'role': 'user',
+        'parts': [
+          {'text': question},
+        ],
+      },
+    ];
+    final response = await http
+        .post(
+          Uri.parse(
+            'https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent',
+          ),
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: jsonEncode({
+            'contents': contents,
+            'generationConfig': {'temperature': 0.4, 'maxOutputTokens': 2048},
+          }),
+        )
+        .timeout(const Duration(seconds: 60));
+    if (response.statusCode == 200) {
+      final json = jsonDecode(response.body);
+      final parts = json['candidates']?[0]?['content']?['parts'];
+      final text = parts is List
+          ? parts
+                .whereType<Map>()
+                .map((part) => part['text'])
+                .whereType<String>()
+                .join('\n')
+                .trim()
+          : '';
+      if (text.isNotEmpty) return text;
+    }
+    throw AiApiException(
+      statusCode: response.statusCode,
+      message: _extractApiErrorMessage(response.body),
+      model: modelId,
+      provider: 'gemini',
+    );
+  }
+
+  static Future<String> _askOpenAiFollowUp({
+    required AiProviderPreset preset,
+    required String modelId,
+    required String apiKey,
+    required String context,
+    required List<AiAnalysisChatMessage> history,
+    required String question,
+  }) async {
+    final folderId = preset.requiresFolderId
+        ? await getFolderId(providerId: preset.id)
+        : null;
+    if (preset.requiresFolderId && (folderId == null || folderId.isEmpty)) {
+      throw AiApiException(
+        statusCode: 0,
+        message: 'Bu sağlayıcı için klasör kimliği (folder ID) gerekli.',
+        model: modelId,
+        provider: preset.id,
+      );
+    }
+    final effectiveModel =
+        preset.requiresFolderId &&
+            folderId != null &&
+            !modelId.startsWith('gpt://')
+        ? 'gpt://$folderId/${modelId.endsWith('/latest') ? modelId : '$modelId/latest'}'
+        : modelId;
+    final response = await http
+        .post(
+          Uri.parse('${preset.baseUrl}/chat/completions'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': preset.authHeader == 'api-key'
+                ? 'Api-Key $apiKey'
+                : 'Bearer $apiKey',
+            'HTTP-Referer': 'https://foto-notlar.app',
+            'X-Title': 'foto_notlar',
+          },
+          body: jsonEncode({
+            'model': effectiveModel,
+            'messages': [
+              {'role': 'system', 'content': context},
+              for (final message in history)
+                {
+                  'role': message.role == 'assistant' ? 'assistant' : 'user',
+                  'content': message.text,
+                },
+              {'role': 'user', 'content': question},
+            ],
+            'temperature': 0.4,
+            'max_tokens': 2048,
+          }),
+        )
+        .timeout(const Duration(seconds: 60));
+    if (response.statusCode == 200) {
+      final json = jsonDecode(response.body);
+      final content = json['choices']?[0]?['message']?['content'];
+      final text = content is String
+          ? content.trim()
+          : content is List
+          ? content
+                .whereType<Map>()
+                .map((part) => part['text'])
+                .whereType<String>()
+                .join('\n')
+                .trim()
+          : '';
+      if (text.isNotEmpty) return text;
+    }
+    throw AiApiException(
+      statusCode: response.statusCode,
+      message: _extractApiErrorMessage(response.body),
+      model: modelId,
+      provider: preset.id,
+    );
+  }
+
   static Future<AiItemAnalysis> reanalyzeItemAnalysis(
     Note note,
     AiItemAnalysis previous,
-  ) {
-    if (previous.itemType == 'group') {
-      return indexSelectedItems(
-        note,
-        items: previous.members,
-        analysisId: previous.itemId,
-      );
-    }
-    return indexSingleItem(
-      note,
-      itemType: previous.itemType,
-      itemId: previous.itemId,
-      itemName: previous.itemName,
-    );
+  ) async {
+    final updated = previous.itemType == 'group'
+        ? await indexSelectedItems(
+            note,
+            items: previous.members,
+            analysisId: previous.itemId,
+          )
+        : await indexSingleItem(
+            note,
+            itemType: previous.itemType,
+            itemId: previous.itemId,
+            itemName: previous.itemName,
+          );
+    final preserved = updated.copyWith(chatMessages: previous.chatMessages);
+    final key = aiItemAnalysisKey(preserved.itemType, preserved.itemId);
+    note.aiItemAnalyses[key] = preserved;
+    await NoteStorage.updateNoteById(note.id, (storedNote) {
+      storedNote.aiItemAnalyses[key] = preserved;
+    });
+    return preserved;
   }
 
   /// Tek bir eki analiz eder; diğer ekler bu isteğe dahil edilmez.

@@ -10,6 +10,8 @@ import 'services/ai_animation_controller.dart';
 import 'services/app_theme_controller.dart';
 import 'services/bottom_bar_shadow_controller.dart';
 import 'services/glass_settings_controller.dart';
+import 'services/media_list_appearance_controller.dart';
+import 'services/media_list_card_shadow_controller.dart';
 import 'services/media_spacing_controller.dart';
 import 'services/note_storage.dart';
 import 'services/photo_shadow_controller.dart';
@@ -24,7 +26,11 @@ void main() async {
   await GlassSettingsController.instance.load();
   await BottomBarShadowController.instance.load();
   await PhotoShadowController.instance.load();
+  await VideoShadowController.instance.load();
+  await PhotoListCardShadowController.instance.load();
+  await VideoListCardShadowController.instance.load();
   await MediaSpacingController.instance.load();
+  await MediaListAppearanceController.instance.load();
   await AiAnimationController.instance.load();
   runApp(const ProviderScope(child: PhotoNotesApp()));
 }

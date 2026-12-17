@@ -22,6 +22,8 @@ import 'ai_indexed_badge.dart';
 import 'ai_glow_border.dart';
 import 'glass_popup_menu.dart';
 import 'mat_transparent.dart';
+import 'media_card_geometry.dart';
+import 'media_list_card.dart';
 
 class VideoListWidget extends StatelessWidget {
   final List<VideoItem> videos;
@@ -54,6 +56,13 @@ class VideoListWidget extends StatelessWidget {
   final double cardWidth;
   final double cardHeight;
 
+  /// Kart (şerit) görünümünün sonuna eklenen "Yeni video ekle" kartının
+  /// eylemi. Verilmezse ekleme kartı gösterilmez.
+  final VoidCallback? onAddVideo;
+
+  /// Liste kartlarının cam tonunu notun zemin rengine uydurmak için.
+  final Color? surfaceColor;
+
   const VideoListWidget({
     super.key,
     required this.videos,
@@ -62,6 +71,8 @@ class VideoListWidget extends StatelessWidget {
     this.onTransfer,
     this.onShare,
     this.onGenerateThumbnail,
+    this.onAddVideo,
+    this.surfaceColor,
     this.accentColor,
     this.selectionMode = false,
     this.selectedIds = const {},
@@ -221,97 +232,43 @@ class VideoListWidget extends StatelessWidget {
           ? null
           : () => onItemLongPress!(index),
       onTap: selectionMode ? () => onSelectionTap?.call(index) : null,
-      child: AiGlowBorder(
+      child: MediaListCardFrame(
+        isVideo: true,
+        selected: isSelected,
         busy: aiBusy,
-        borderRadius: 14,
-        child: Container(
+        accentColor: accentColor,
+        surfaceColor: surfaceColor,
+        child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? accentColor.withValues(alpha: 0.1)
-                : Colors.red.withValues(alpha: 0.05),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isSelected
-                  ? accentColor
-                  : Colors.red.withValues(alpha: 0.2),
-              width: isSelected ? 2 : 1,
-            ),
-          ),
           child: Row(
             children: [
-              // Oynat butonu
-              InkWell(
+              // Oynat butonu: küçük görsel boyutu ve köşesi liste kartı
+              // ayarından gelir; oynat ve AI rozetleri görselin içindedir.
+              MediaListThumbnail(
+                isVideo: true,
+                selected: isSelected,
+                accentColor: accentColor,
+                showAi: aiIndexedIds.contains(video.id),
+                aiBusy: aiBusy,
+                showPlayBadge: video.thumbnailFilePath.isNotEmpty,
                 onTap: selectionMode
                     ? () => onSelectionTap?.call(index)
                     : () => _openVideoPlayer(context, index),
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: 72,
-                  height: 72,
-                  decoration: BoxDecoration(
-                    color: Colors.red.shade700,
-                    borderRadius: BorderRadius.circular(12),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.red.withValues(alpha: 0.3),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (video.thumbnailFilePath.isNotEmpty)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: NoteFileImage(
-                            path: video.thumbnailFilePath,
-                            fit: BoxFit.cover,
-                          ),
-                        )
-                      else
-                        const Icon(
-                          Icons.videocam_rounded,
-                          color: Colors.white,
-                          size: 26,
-                        ),
-                      if (video.thumbnailFilePath.isNotEmpty)
-                        Positioned(
-                          right: 4,
-                          bottom: 4,
-                          child: Container(
-                            width: 22,
-                            height: 22,
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.65),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.play_arrow_rounded,
-                              color: Colors.white,
-                              size: 17,
-                            ),
-                          ),
-                        )
-                      else
-                        const Center(
+                child: video.thumbnailFilePath.isNotEmpty
+                    ? NoteFileImage(
+                        path: video.thumbnailFilePath,
+                        fit: BoxFit.cover,
+                      )
+                    : ColoredBox(
+                        color: Colors.red.shade700,
+                        child: Center(
                           child: Icon(
                             Icons.play_circle_fill_rounded,
-                            color: Colors.white,
+                            color: Colors.white.withValues(alpha: 0.92),
                             size: 28,
                           ),
                         ),
-                      if (aiIndexedIds.contains(video.id) || aiBusy)
-                        Positioned(
-                          top: 4,
-                          right: 4,
-                          child: AiIndexedBadge(compact: true, busy: aiBusy),
-                        ),
-                    ],
-                  ),
-                ),
+                      ),
               ),
               const SizedBox(width: 12),
 
@@ -396,11 +353,14 @@ class VideoListWidget extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([
         PhotoShadowController.instance,
+        VideoShadowController.instance,
         AiAnimationController.instance,
         MediaSpacingController.instance,
       ]),
       builder: (context, _) {
-        final shadow = PhotoShadowController.instance.settings;
+        final shadow = VideoShadowController.instance.settings;
+        final cardCorners = PhotoShadowLimits.clamp(shadow)
+            .effectiveBorderRadius;
         // AI ışık halesi yalnızca işlem sürerken görünür; boşuna boşluk
         // bırakmamak için pay sadece o an çalışan video varsa verilir.
         final glow = aiBusyIds.isNotEmpty
@@ -417,7 +377,8 @@ class VideoListWidget extends StatelessWidget {
         const baseHorizontal = 20.0;
         final leftPadding = math.max(baseHorizontal, glow);
         final rightPadding = math.max(baseHorizontal, glow);
-        final spacing = MediaSpacingController.instance.spacing;
+        final spacing = MediaSpacingController.instance.videoSpacing;
+        final showAddCard = !selectionMode && onAddVideo != null;
         // Şerit, not sayfasının 20 px'lik iç boşluğundan bağımsız olarak
         // ekran genişliğine yayılır; gölge nefes payı iki kez eklenmez.
         final safePadding = MediaQuery.paddingOf(context);
@@ -442,10 +403,17 @@ class VideoListWidget extends StatelessWidget {
                 left: leftPadding,
                 right: rightPadding,
               ),
-              itemCount: videos.length,
+              itemCount: videos.length + (showAddCard ? 1 : 0),
               separatorBuilder: (_, _) => SizedBox(width: spacing),
-              itemBuilder: (context, index) =>
-                  _buildStripCard(context, index, accentColor),
+              itemBuilder: (context, index) {
+                if (index >= videos.length) return _buildAddCard(context);
+                return _buildStripCard(
+                  context,
+                  index,
+                  accentColor,
+                  cardCorners,
+                );
+              },
             ),
           ),
         );
@@ -453,10 +421,72 @@ class VideoListWidget extends StatelessWidget {
     );
   }
 
-  Widget _buildStripCard(BuildContext context, int index, Color accentColor) {
+  /// Şeridin sonundaki "Yeni video ekle" kartı.
+  Widget _buildAddCard(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final compact = cardWidth < 104 || cardHeight < 104;
+    return SizedBox(
+      width: cardWidth,
+      height: cardHeight,
+      child: InkWell(
+        onTap: onAddVideo,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          decoration: BoxDecoration(
+            color: scheme.surface.withValues(alpha: 0.35),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: scheme.outlineVariant, width: 1.5),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.video_call_outlined,
+                size: compact ? 24 : 36,
+                color: scheme.onSurfaceVariant,
+              ),
+              if (!compact) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Yeni video ekle',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStripCard(
+    BuildContext context,
+    int index,
+    Color accentColor,
+    BorderRadius cardCorners,
+  ) {
     final video = videos[index];
     final isSelected = selectedIds.contains(video.id);
     final aiBusy = aiBusyIds.contains(video.id);
+    // Rozet ve menü, kartın yuvarlatılmış köşesinin içinde kalacak şekilde
+    // köşe yarıçapına göre içeriden konumlanır.
+    final badgeInset = mediaCircularOverlayInset(
+      radius: cardCorners.topLeft.x,
+      cardWidth: cardWidth,
+      cardHeight: cardHeight,
+      // Kompakt rozet ~19 px; çalışırken %20 büyüdüğü için 23 px pay.
+      overlayDiameter: 23,
+    );
+    final topRightInset = mediaCircularOverlayInset(
+      radius: cardCorners.topRight.x,
+      cardWidth: cardWidth,
+      cardHeight: cardHeight,
+      overlayDiameter: 30,
+    );
     return GestureDetector(
       onLongPress: onItemLongPress == null
           ? null
@@ -465,6 +495,7 @@ class VideoListWidget extends StatelessWidget {
           ? () => onSelectionTap?.call(index)
           : () => _openVideoPlayer(context, index),
       child: PhotoShadowFrame(
+        isVideo: true,
         childBuilder: (radius) => AiGlowBorder(
           busy: aiBusy,
           corners: radius,
@@ -538,13 +569,13 @@ class VideoListWidget extends StatelessWidget {
                   ),
                   if (aiIndexedIds.contains(video.id) || aiBusy)
                     Positioned(
-                      top: 6,
-                      left: 6,
+                      top: badgeInset,
+                      left: badgeInset,
                       child: AiIndexedBadge(compact: true, busy: aiBusy),
                     ),
                   Positioned(
-                    top: 4,
-                    right: 4,
+                    top: topRightInset,
+                    right: topRightInset,
                     child: selectionMode
                         ? SelectionIndicator(
                             isSelected: isSelected,
@@ -638,7 +669,7 @@ class VideoListWidget extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      'Video görünümü',
+                      'Görünüm',
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -730,7 +761,7 @@ class VideoListWidget extends StatelessWidget {
               children: [
                 Icon(Icons.view_carousel_outlined, size: 18),
                 SizedBox(width: 8),
-                Text('Video görünümü'),
+                Text('Görünüm'),
               ],
             ),
           ),
